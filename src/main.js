@@ -7,6 +7,7 @@ import { CATALOG, STABLE, byId } from './catalog.js';
 import { createSky } from './sky.js';
 import { createGrass, GRASS_RADIUS } from './grass.js';
 import { makeAngel } from './angel.js';
+import { makeHay, HAY_CELL } from './hay.js';
 import { t, applyI18n, getLang, setLang } from './i18n.js';
 
 const STORAGE_KEY = 'nacimiento-digital-v1';
@@ -36,7 +37,8 @@ controls.dampingFactor = 0.08;
 controls.minDistance = 3;
 controls.maxDistance = 24;
 controls.maxPolarAngle = Math.PI * 0.49;
-controls.enablePan = !isMobile;
+controls.enablePan = true; // right-drag, shift-drag or two fingers
+controls.screenSpacePanning = false; // pan along the ground
 controls.zoomToCursor = true;
 
 const sky = createSky(scene);
@@ -48,7 +50,7 @@ const modelCache = new Map();
 function loadModel(id) {
   if (!modelCache.has(id)) {
     const def = byId[id];
-    const p = def?.procedural
+    const p = def?.hay ? Promise.resolve(makeHay(...def.hay)) : def?.procedural
       ? Promise.resolve(makeAngel())
       : loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene);
     modelCache.set(id, p.then((root) => {
@@ -100,18 +102,42 @@ function applyTransform(p) {
     grass.uniforms.uStable.value.set(p.group.position.x, p.group.position.z, p.rot);
     grass.uniforms.uStableHalf.value.copy(p.half).multiplyScalar(p.scale);
     p.group.updateMatrixWorld(true);
-    pieces.forEach(settle);
-  } else settle(p);
+    settleAll();
+  } else settleAll(p);
 }
-// Figures stand on the grass, or on the stable's floor when they are inside it.
+// Pieces rest on the grass, on the stable's floor when inside it, or on hay blocks below them.
 const settleRay = new THREE.Raycaster();
 const DOWN = new THREE.Vector3(0, -1, 0);
-function settle(p) {
-  if (p.isStable || p.def.roof) return;
-  const o = p.group.position;
-  settleRay.set(new THREE.Vector3(o.x, 0.9 * stable.scale, o.z), DOWN);
+function floorY(x, z) {
+  const l = stable.group.worldToLocal(new THREE.Vector3(x, 0, z));
+  if (Math.abs(l.x) > stable.half.x * 1.2 || Math.abs(l.z) > stable.half.y * 1.25) return 0;
+  settleRay.set(new THREE.Vector3(x, 0.9 * stable.scale, z), DOWN);
   const h = settleRay.intersectObjects(stable.meshes, false)[0];
-  o.y = h && h.point.y < 0.6 * stable.scale ? h.point.y : 0;
+  return h && h.point.y < 0.6 * stable.scale ? h.point.y : 0;
+}
+function restY(p, hay) {
+  const o = p.group.position;
+  let y = floorY(o.x, o.z);
+  if (!hay.length) return y;
+  const pts = [[0, 0]];
+  if (p.def.hay) { // a block also checks its corners, so it never sinks into a neighbour
+    const hx = p.def.hay[0] * HAY_CELL * 0.5 * p.scale - 0.1, hz = p.def.hay[1] * HAY_CELL * 0.5 * p.scale - 0.1;
+    const c = Math.cos(p.rot), s = Math.sin(p.rot);
+    for (const [x, z] of [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz]]) pts.push([x * c + z * s, -x * s + z * c]);
+  }
+  for (const [x, z] of pts) {
+    settleRay.set(new THREE.Vector3(o.x + x, 30, o.z + z), DOWN);
+    const h = settleRay.intersectObjects(hay, true)[0];
+    if (h) y = Math.max(y, h.point.y);
+  }
+  return y;
+}
+// Hay settles bottom-up (the block being moved goes last, so it lands on top), then the figures.
+function settleAll(top) {
+  const done = [];
+  const hay = pieces.filter((p) => p.def.hay).sort((a, b) => (a === top) - (b === top) || a.group.position.y - b.group.position.y);
+  for (const p of hay) { p.group.position.y = restY(p, done); p.group.updateMatrixWorld(true); done.push(p.group); }
+  for (const p of pieces) if (!p.def.hay) p.group.position.y = restY(p, done);
 }
 // Moving, turning or resizing the stable carries along the figures standing inside it.
 function moveStable(change) {
@@ -188,6 +214,7 @@ function removePiece(p) {
   p.group.removeFromParent();
   if (p === angel) angel = null; else pieces.splice(pieces.indexOf(p), 1);
   if (selected === p) select(null);
+  settleAll();
   refreshPalette();
   changed();
 }
@@ -271,8 +298,28 @@ $('sel-dup').addEventListener('click', async () => {
   const p = await addPiece(s.type, { rot: s.rot, scale: s.scale });
   if (p) { select(p); changed(); }
 });
+// WASD / arrow keys walk the camera across the scene.
+const MOVE = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+const held = new Set();
+addEventListener('keyup', (e) => held.delete(e.code));
+addEventListener('blur', () => held.clear());
+function moveCamera(dt) {
+  const d = new THREE.Vector3();
+  if (held.size) {
+    let x = 0, z = 0;
+    for (const k of held) { x += MOVE[k][0]; z += MOVE[k][1]; }
+    const f = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+    d.addScaledVector(f, z).addScaledVector(new THREE.Vector3(-f.z, 0, f.x), x).setLength(Math.min(dt, 0.05) * (3 + camera.position.distanceTo(controls.target) * 0.6));
+  }
+  // keep the point the camera looks at inside the meadow
+  const t = controls.target.clone().add(d), r = Math.hypot(t.x, t.z);
+  if (r > LIMIT) { d.x += t.x * (LIMIT / r - 1); d.z += t.z * (LIMIT / r - 1); }
+  if (d.lengthSq()) { controls.target.add(d); camera.position.add(d); }
+}
 addEventListener('keydown', (e) => {
-  if (!selected || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (MOVE[e.code] && !e.ctrlKey && !e.metaKey) { held.add(e.code); e.preventDefault(); return; }
+  if (!selected) return;
   if (e.key === 'Delete' || e.key === 'Backspace') removePiece(selected);
   else if (e.key === 'Escape') select(null);
   else if (e.key === 'q' || e.key === 'e') { edit(selected, () => { selected.rot += (e.key === 'q' ? 1 : -1) * Math.PI / 12; }); select(selected); }
@@ -381,6 +428,7 @@ canvas.addEventListener('pointermove', (e) => {
     tmpV.add(drag.offset).setY(0);
     if (tmpV.length() > LIMIT) tmpV.setLength(LIMIT);
     const to = tmpV.clone();
+    if (p.def.hay) { const g = HAY_CELL / 2; to.x = Math.round(to.x / g) * g; to.z = Math.round(to.z / g) * g; } // blocks snap to a grid
     if (p.isStable) moveStable(() => p.group.position.copy(to)); else { p.group.position.copy(to); applyTransform(p); }
   }
   drag.moved = true;
@@ -489,15 +537,17 @@ function resize() {
 }
 addEventListener('resize', resize);
 const clock = new THREE.Clock();
+let lastTime = 0;
 function frame() {
   const time = clock.getElapsedTime();
+  moveCamera(time - lastTime); lastTime = time;
   controls.update();
   if (controls.target.y < 0.2) controls.target.y = 0.2;
   grass.uniforms.uTime.value = time;
   sky.update(time, camera);
   if (selected) {
     selected.group.getWorldPosition(ring.position);
-    const base = selected.isStable ? 3.1 * selected.scale : 0.75 * selected.def.size * selected.scale * (selected.def.roof ? stable.scale : 1);
+    const base = selected.isStable ? 3.1 * selected.scale : selected.def.hay ? 0.62 * HAY_CELL * Math.hypot(...selected.def.hay) * selected.scale : 0.75 * selected.def.size * selected.scale * (selected.def.roof ? stable.scale : 1);
     ring.scale.setScalar(base);
     ring.position.y += selected.def.roof ? 0.05 : 0.34;
     ring.material.opacity = 0.65 + 0.3 * Math.sin(time * 4);

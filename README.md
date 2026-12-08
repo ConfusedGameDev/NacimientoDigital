@@ -16,7 +16,8 @@ npm run build    # dist/
 - Pasto animado por el viento, cielo de 0 a 24 h (noche estrellada, amanecer, mediodía, atardecer).
 - Cuenta regresiva a Navidad sobre el establo (se puede ocultar).
 - Guardado en el dispositivo (localStorage), exportar/importar `.json`, enlace para compartir y foto.
-- Cámara: arrastrar para orbitar, rueda o pellizco para acercar.
+- Cámara: arrastrar para orbitar, rueda o pellizco para acercar; clic derecho, Shift+arrastrar, dos dedos o WASD/flechas para moverla.
+- Bloques de paja 1×1, 2×2 y 2×4 que se apilan y sobre los que se pueden subir figuras.
 
 ## Modelos
 

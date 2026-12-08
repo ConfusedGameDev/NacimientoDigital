@@ -17,6 +17,10 @@ export const CATALOG = [
   { id: 'burrito', es: 'Burrito', en: 'Donkey', size: 0.9 },
   { id: 'vaquita', es: 'Vaquita', en: 'Cow', size: 1.0 },
   { id: 'Labubu', es: 'Labubu', en: 'Labubu', size: 1.0 },
+  // hay blocks, measured in cells (see HAY_CELL in hay.js)
+  { id: 'hay1', es: 'Paja 1×1', en: 'Hay 1×1', size: 1, hay: [1, 1] },
+  { id: 'hay2', es: 'Paja 2×2', en: 'Hay 2×2', size: 1, hay: [2, 2] },
+  { id: 'hay4', es: 'Paja 2×4', en: 'Hay 2×4', size: 1, hay: [2, 4] },
 ];
 
 export const byId = Object.fromEntries(CATALOG.map((c) => [c.id, c]));
