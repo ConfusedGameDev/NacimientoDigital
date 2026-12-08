@@ -1,0 +1,533 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CATALOG, STABLE, byId } from './catalog.js';
+import { createSky } from './sky.js';
+import { createGrass, GRASS_RADIUS } from './grass.js';
+import { makeAngel } from './angel.js';
+import { t, applyI18n, getLang, setLang } from './i18n.js';
+
+const STORAGE_KEY = 'nacimiento-digital-v1';
+const LIMIT = GRASS_RADIUS - 3; // how far from the centre a piece may go
+const $ = (id) => document.getElementById(id);
+const isMobile = matchMedia('(max-width: 760px), (pointer: coarse)').matches;
+
+// ---------- renderer, camera, world ----------
+const canvas = $('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400);
+camera.position.set(5.5, 4.2, 11.5);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 1.3, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 3;
+controls.maxDistance = 24;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.enablePan = !isMobile;
+controls.zoomToCursor = true;
+
+const sky = createSky(scene);
+const grass = createGrass(scene, isMobile ? 45000 : 120000);
+
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+const modelCache = new Map();
+function loadModel(id) {
+  if (!modelCache.has(id)) {
+    const def = byId[id];
+    const p = def?.procedural
+      ? Promise.resolve(makeAngel())
+      : loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene);
+    modelCache.set(id, p.then((root) => {
+      root.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true; o.receiveShadow = true;
+        for (const k of ['map', 'normalMap', 'roughnessMap']) if (o.material[k]) o.material[k].anisotropy = Math.min(8, maxAniso);
+      });
+      return root;
+    }));
+  }
+  return modelCache.get(id);
+}
+
+// ---------- scene state ----------
+let uid = 1;
+const pieces = []; // figures on the ground
+let angel = null; // the single roof piece, child of the stable
+let selected = null;
+const stable = { type: STABLE.id, def: { ...STABLE, es: 'Establo', en: 'Stable' }, isStable: true, group: new THREE.Group(), rot: 0, scale: 1, height: 3.4, half: new THREE.Vector2(2.6, 1.1), meshes: [] };
+stable.group.userData.piece = stable;
+scene.add(stable.group);
+const lantern = new THREE.PointLight(0xffb45e, 0, 10, 1.6);
+lantern.position.set(0, 1.7, 0.4);
+stable.group.add(lantern);
+
+const ring = new THREE.Mesh(
+  new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.9, depthTest: false, fog: false }),
+);
+ring.renderOrder = 10; ring.visible = false;
+scene.add(ring);
+
+function makePiece(type, model) {
+  const def = byId[type];
+  const group = new THREE.Group();
+  const inst = model.clone();
+  inst.scale.setScalar(def.size);
+  inst.rotation.y = def.yaw || 0;
+  group.add(inst);
+  const piece = { uid: uid++, type, def, group, rot: 0, scale: 1 };
+  group.userData.piece = piece;
+  return piece;
+}
+function applyTransform(p) {
+  p.group.rotation.y = p.rot;
+  p.group.scale.setScalar(p.scale);
+  if (p.isStable) {
+    grass.uniforms.uStable.value.set(p.group.position.x, p.group.position.z, p.rot);
+    grass.uniforms.uStableHalf.value.copy(p.half).multiplyScalar(p.scale);
+    p.group.updateMatrixWorld(true);
+    pieces.forEach(settle);
+  } else settle(p);
+}
+// Figures stand on the grass, or on the stable's floor when they are inside it.
+const settleRay = new THREE.Raycaster();
+const DOWN = new THREE.Vector3(0, -1, 0);
+function settle(p) {
+  if (p.isStable || p.def.roof) return;
+  const o = p.group.position;
+  settleRay.set(new THREE.Vector3(o.x, 0.9 * stable.scale, o.z), DOWN);
+  const h = settleRay.intersectObjects(stable.meshes, false)[0];
+  o.y = h && h.point.y < 0.6 * stable.scale ? h.point.y : 0;
+}
+// Moving, turning or resizing the stable carries along the figures standing inside it.
+function moveStable(change) {
+  const g = stable.group, r0 = stable.rot;
+  g.updateMatrixWorld(true);
+  const inside = [];
+  for (const p of pieces) {
+    const l = g.worldToLocal(p.group.position.clone());
+    if (Math.abs(l.x) < stable.half.x && Math.abs(l.z) < stable.half.y) inside.push([p, l]);
+  }
+  change();
+  g.rotation.y = stable.rot; g.scale.setScalar(stable.scale);
+  g.updateMatrixWorld(true);
+  for (const [p, l] of inside) {
+    p.group.position.copy(g.localToWorld(l)).setY(0);
+    p.rot += stable.rot - r0;
+    p.group.rotation.y = p.rot;
+  }
+  applyTransform(stable);
+}
+const countOf = (type) => (type === 'angel' ? (angel ? 1 : 0) : pieces.filter((p) => p.type === type).length);
+
+// Roof lookup: cast straight down on the stable and keep the highest, most frontal hit.
+const ray = new THREE.Raycaster();
+function roofDefault() {
+  stable.group.updateMatrixWorld(true);
+  let best = null;
+  for (let z = 1.2; z >= -1.2; z -= 0.1) {
+    const o = stable.group.localToWorld(new THREE.Vector3(0, 20, z));
+    ray.set(o, new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObjects(stable.meshes, false)[0];
+    if (hit && (!best || hit.point.y > best.y + 0.04 * stable.scale)) best = hit.point.clone();
+  }
+  return stable.group.worldToLocal(best || new THREE.Vector3(0, stable.height, 0));
+}
+function freeSpot() {
+  const f = new THREE.Vector2(Math.sin(stable.rot), Math.cos(stable.rot));
+  const base = new THREE.Vector2(stable.group.position.x, stable.group.position.z).addScaledVector(f, stable.half.y * stable.scale + 1.6);
+  for (let k = 0; k < 80; k++) {
+    const a = k * 2.399963, r = 0.75 * Math.sqrt(k);
+    const x = base.x + Math.cos(a) * r, z = base.y + Math.sin(a) * r * 0.7 + r * 0.3;
+    if (Math.hypot(x, z) > LIMIT) continue;
+    if (pieces.every((p) => Math.hypot(p.group.position.x - x, p.group.position.z - z) > 1.15)) return [x, z];
+  }
+  return [base.x, base.y];
+}
+
+async function addPiece(type, opts = {}) {
+  const def = byId[type];
+  if (!def) return null;
+  if (def.unique && countOf(type) > 0) return null;
+  const model = await loadModel(type);
+  if (def.unique && countOf(type) > 0) return null; // raced with another add
+  const p = makePiece(type, model);
+  if (def.roof) {
+    const pos = opts.pos || roofDefault();
+    p.group.position.set(pos.x, pos.y, pos.z);
+    stable.group.add(p.group);
+    angel = p;
+  } else {
+    const [x, z] = opts.pos ? [opts.pos.x, opts.pos.z] : freeSpot();
+    p.group.position.set(x, 0, z);
+    scene.add(p.group);
+    pieces.push(p);
+  }
+  p.rot = opts.rot ?? (def.roof ? 0 : stable.rot);
+  p.scale = opts.scale ?? 1;
+  applyTransform(p);
+  refreshPalette();
+  return p;
+}
+function removePiece(p) {
+  if (!p || p.isStable) return;
+  p.group.removeFromParent();
+  if (p === angel) angel = null; else pieces.splice(pieces.indexOf(p), 1);
+  if (selected === p) select(null);
+  refreshPalette();
+  changed();
+}
+function clearPieces() {
+  select(null);
+  for (const p of [...pieces]) p.group.removeFromParent();
+  pieces.length = 0;
+  if (angel) { angel.group.removeFromParent(); angel = null; }
+}
+
+// ---------- save / load ----------
+const r3 = (n) => Math.round(n * 1000) / 1000;
+function serialize() {
+  const tr = (p) => ({ x: r3(p.group.position.x), z: r3(p.group.position.z), r: r3(p.rot), s: r3(p.scale) });
+  return {
+    v: 1,
+    time: +$('time').value,
+    countdown: $('cd-toggle').checked,
+    stable: tr(stable),
+    angel: angel ? { ...tr(angel), y: r3(angel.group.position.y) } : null,
+    pieces: pieces.map((p) => ({ t: p.type, ...tr(p) })),
+  };
+}
+const num = (v, d, lo, hi) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
+async function loadScene(data) {
+  if (!data || data.v !== 1 || !data.stable || !Array.isArray(data.pieces)) throw new Error('bad scene');
+  clearPieces();
+  stable.group.position.set(num(data.stable.x, 0, -LIMIT, LIMIT), 0, num(data.stable.z, 0, -LIMIT, LIMIT));
+  stable.rot = num(data.stable.r, 0, -10, 10);
+  stable.scale = num(data.stable.s, 1, 0.5, 2);
+  applyTransform(stable);
+  setTime(num(data.time, 21, 0, 24));
+  $('cd-toggle').checked = data.countdown !== false;
+  for (const d of data.pieces.slice(0, 200)) {
+    if (!byId[d.t] || byId[d.t].roof) continue;
+    await addPiece(d.t, { pos: { x: num(d.x, 0, -LIMIT, LIMIT), z: num(d.z, 0, -LIMIT, LIMIT) }, rot: num(d.r, 0, -10, 10), scale: num(d.s, 1, 0.5, 2) });
+  }
+  if (data.angel) {
+    const a = data.angel;
+    await addPiece('angel', { pos: { x: num(a.x, 0, -5, 5), y: num(a.y, stable.height, 0, 6), z: num(a.z, 0, -5, 5) }, rot: num(a.r, 0, -10, 10), scale: num(a.s, 1, 0.5, 2) });
+  }
+  refreshPalette();
+}
+const DEFAULT_SCENE = {
+  v: 1, time: 21, countdown: true, stable: { x: 0, z: -1, r: 0, s: 1 }, angel: null,
+  pieces: [
+    { t: 'maria', x: -0.85, z: -0.75, r: 0.35, s: 1 },
+    { t: 'Jose', x: 0.9, z: -0.75, r: -0.35, s: 1 },
+    { t: 'babyjesus', x: 0, z: -0.45, r: 0, s: 1 },
+  ],
+};
+let saveTimer = 0;
+function saveNow() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(serialize())); } catch { /* storage full or blocked */ } }
+function changed() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); }
+const encode = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const decode = (s) => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/')))));
+
+// ---------- selection UI ----------
+function select(p) {
+  selected = p;
+  ring.visible = !!p;
+  $('selbar').hidden = !p;
+  $('hint').classList.add('gone');
+  if (!p) return;
+  $('sel-name').textContent = p.def[getLang()];
+  let deg = THREE.MathUtils.radToDeg(p.rot) % 360;
+  if (deg > 180) deg -= 360; else if (deg < -180) deg += 360;
+  $('sel-rot').value = deg;
+  $('sel-scale').value = p.scale;
+  $('sel-dup').hidden = !!(p.isStable || p.def.unique);
+  $('sel-del').hidden = !!p.isStable;
+}
+function edit(p, change) { if (p.isStable) moveStable(change); else { change(); applyTransform(p); } changed(); }
+$('sel-rot').addEventListener('input', (e) => { if (selected) edit(selected, () => { selected.rot = THREE.MathUtils.degToRad(+e.target.value); }); });
+$('sel-scale').addEventListener('input', (e) => { if (selected) edit(selected, () => { selected.scale = +e.target.value; }); });
+$('sel-del').addEventListener('click', () => removePiece(selected));
+$('sel-close').addEventListener('click', () => select(null));
+$('sel-dup').addEventListener('click', async () => {
+  const s = selected;
+  if (!s || s.isStable || s.def.unique) return;
+  const p = await addPiece(s.type, { rot: s.rot, scale: s.scale });
+  if (p) { select(p); changed(); }
+});
+addEventListener('keydown', (e) => {
+  if (!selected || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') removePiece(selected);
+  else if (e.key === 'Escape') select(null);
+  else if (e.key === 'q' || e.key === 'e') { edit(selected, () => { selected.rot += (e.key === 'q' ? 1 : -1) * Math.PI / 12; }); select(selected); }
+});
+
+// ---------- palette ----------
+const grid = $('palette-grid');
+function buildPalette() {
+  grid.innerHTML = '';
+  for (const def of CATALOG) {
+    const b = document.createElement('button');
+    b.className = 'fig'; b.dataset.type = def.id;
+    b.innerHTML = `<img src="/thumbs/${def.id}.webp" alt="" loading="lazy" /><span class="name"></span><span class="tag"></span><span class="badge" hidden></span>`;
+    b.addEventListener('click', async () => {
+      if (def.unique && countOf(def.id)) { select(def.roof ? angel : pieces.find((p) => p.type === def.id)); return; }
+      const p = await addPiece(def.id);
+      if (p) { select(p); changed(); if (def.roof) toast(t('roofOnly')); }
+    });
+    grid.append(b);
+  }
+  refreshPalette();
+}
+function refreshPalette() {
+  for (const b of grid.children) {
+    const def = byId[b.dataset.type], n = countOf(def.id);
+    b.querySelector('.name').textContent = def[getLang()];
+    b.querySelector('.tag').textContent = def.roof ? t('onRoof') : '';
+    const badge = b.querySelector('.badge');
+    badge.hidden = n === 0;
+    badge.textContent = def.unique ? '✓' : `×${n}`;
+    b.classList.toggle('placed', !!def.unique && n > 0);
+    b.title = def.unique && n ? t('inScene') : def[getLang()];
+  }
+}
+
+// ---------- pointer interaction ----------
+const ndc = new THREE.Vector2();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const tmpV = new THREE.Vector3();
+let drag = null; // { piece, offset, moved }
+let tap = null; // { x, y, piece } a press that may become a click
+const pointers = new Set();
+
+function setNdc(e, ox = 0, oy = 0) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1 + ox, -((e.clientY - r.top) / r.height) * 2 + 1 + oy);
+  ray.setFromCamera(ndc, camera);
+}
+function pick(e) {
+  setNdc(e);
+  const figs = pieces.map((p) => p.group);
+  if (angel) figs.push(angel.group);
+  let hit = ray.intersectObjects(figs, true)[0];
+  if (!hit) hit = ray.intersectObjects(stable.meshes, false)[0];
+  if (!hit) return null;
+  let o = hit.object;
+  while (o && !o.userData.piece) o = o.parent;
+  return o?.userData.piece || null;
+}
+function roofHit() {
+  for (const h of ray.intersectObjects(stable.meshes, false)) {
+    const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+    const local = stable.group.worldToLocal(h.point.clone());
+    if (n.y > 0.25 && local.y > stable.height * 0.55) return local;
+  }
+  // Pointer is off the roof: slide at the angel's current height and drop straight down.
+  const y = angel.group.getWorldPosition(new THREE.Vector3()).y;
+  const at = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+  if (!at) return null;
+  settleRay.set(at.setY(30), DOWN);
+  const h = settleRay.intersectObjects(stable.meshes, false)[0];
+  if (!h) return null;
+  const local = stable.group.worldToLocal(h.point.clone());
+  return local.y > stable.height * 0.55 ? local : null;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  pointers.add(e.pointerId);
+  if (pointers.size > 1) { endDrag(); tap = null; return; } // second finger: let the camera pinch
+  if (e.button !== 0) return;
+  const p = pick(e);
+  tap = { x: e.clientX, y: e.clientY, piece: p };
+  // The stable only drags once it is selected, so orbiting over it stays easy.
+  if (!p || (p.isStable && selected !== p)) return;
+  select(p);
+  controls.enabled = false;
+  canvas.setPointerCapture(e.pointerId);
+  if (p.def.roof) {
+    const s = p.group.getWorldPosition(tmpV).project(camera);
+    drag = { piece: p, ox: s.x - ndc.x, oy: s.y - ndc.y };
+  } else {
+    ray.ray.intersectPlane(groundPlane, tmpV);
+    drag = { piece: p, offset: p.group.position.clone().sub(tmpV).setY(0) };
+  }
+  canvas.style.cursor = 'grabbing';
+}, true);
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const p = drag.piece;
+  if (p.def.roof) {
+    setNdc(e, drag.ox, drag.oy);
+    const local = roofHit();
+    if (local) p.group.position.copy(local);
+  } else {
+    setNdc(e);
+    if (!ray.ray.intersectPlane(groundPlane, tmpV)) return;
+    tmpV.add(drag.offset).setY(0);
+    if (tmpV.length() > LIMIT) tmpV.setLength(LIMIT);
+    const to = tmpV.clone();
+    if (p.isStable) moveStable(() => p.group.position.copy(to)); else { p.group.position.copy(to); applyTransform(p); }
+  }
+  drag.moved = true;
+});
+function endDrag() {
+  if (!drag) return;
+  if (drag.moved) changed();
+  drag = null;
+  controls.enabled = true;
+  canvas.style.cursor = '';
+}
+function pointerEnd(e) {
+  pointers.delete(e.pointerId);
+  endDrag();
+  if (tap && e.type === 'pointerup' && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 6) select(tap.piece);
+  tap = null;
+}
+canvas.addEventListener('pointerup', pointerEnd);
+canvas.addEventListener('pointercancel', pointerEnd);
+
+// ---------- sky, countdown, top bar ----------
+function setTime(h) {
+  $('time').value = h;
+  const hh = Math.floor(h) % 24, mm = Math.floor((h % 1) * 60);
+  $('time-out').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  sky.setTime(h);
+  lantern.intensity = sky.night * 9;
+  scene.environmentIntensity = 0.18 + 0.6 * (1 - sky.night);
+}
+$('time').addEventListener('input', (e) => { setTime(+e.target.value); changed(); });
+document.querySelectorAll('.presets button').forEach((b) => b.addEventListener('click', () => { setTime(+b.dataset.time); changed(); }));
+$('cd-toggle').addEventListener('change', changed);
+
+function countdownText() {
+  const now = new Date();
+  if (now.getMonth() === 11 && now.getDate() === 25) return t('xmas');
+  let target = new Date(now.getFullYear(), 11, 25);
+  if (now > target) target = new Date(now.getFullYear() + 1, 11, 25);
+  let s = Math.floor((target - now) / 1000);
+  const d = Math.floor(s / 86400); s -= d * 86400;
+  const h = Math.floor(s / 3600); s -= h * 3600;
+  const m = Math.floor(s / 60); s -= m * 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d}${t('d')} ${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+const cdEl = $('countdown');
+let lastCd = '';
+function updateCountdown() {
+  const on = $('cd-toggle').checked;
+  if (!on) { cdEl.hidden = true; return; }
+  const top = stable.height * stable.scale + (angel ? 1.25 * angel.scale * stable.scale : 0.35);
+  tmpV.copy(stable.group.position).setY(top).project(camera);
+  if (tmpV.z > 1) { cdEl.hidden = true; return; }
+  cdEl.hidden = false;
+  const x = (tmpV.x * 0.5 + 0.5) * innerWidth, y = (-tmpV.y * 0.5 + 0.5) * innerHeight;
+  cdEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+  const txt = countdownText();
+  if (txt !== lastCd) { $('cd-time').textContent = txt; lastCd = txt; }
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+}
+function download(name, url) { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }
+
+$('btn-save').addEventListener('click', () => { saveNow(); toast(t('saved')); });
+const menu = $('menu');
+$('btn-menu').addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; $('btn-menu').setAttribute('aria-expanded', String(!menu.hidden)); });
+addEventListener('click', () => { menu.hidden = true; });
+$('btn-photo').addEventListener('click', () => {
+  ring.visible = false;
+  renderer.render(scene, camera);
+  canvas.toBlob((b) => { const u = URL.createObjectURL(b); download('nacimiento.png', u); setTimeout(() => URL.revokeObjectURL(u), 5000); });
+  ring.visible = !!selected;
+});
+$('btn-link').addEventListener('click', async () => {
+  const url = `${location.origin}${location.pathname}#s=${encode(serialize())}`;
+  try { await navigator.clipboard.writeText(url); toast(t('linkCopied')); } catch { prompt(t('link'), url); }
+});
+$('btn-export').addEventListener('click', () => download('nacimiento.json', `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(serialize(), null, 1))}`));
+$('btn-import').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try { await loadScene(JSON.parse(await f.text())); saveNow(); } catch { toast(t('badFile')); }
+});
+$('btn-reset').addEventListener('click', async () => {
+  if (!confirm(t('resetAsk'))) return;
+  await loadScene({ ...DEFAULT_SCENE, pieces: [] });
+  saveNow();
+});
+function langUi() { applyI18n(); $('btn-lang').textContent = t('lang'); refreshPalette(); lastCd = ''; if (selected) select(selected); }
+$('btn-lang').addEventListener('click', () => setLang(getLang() === 'es' ? 'en' : 'es') || langUi());
+
+// ---------- loop ----------
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 0.8 ? 58 : 42;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+const clock = new THREE.Clock();
+function frame() {
+  const time = clock.getElapsedTime();
+  controls.update();
+  if (controls.target.y < 0.2) controls.target.y = 0.2;
+  grass.uniforms.uTime.value = time;
+  sky.update(time, camera);
+  if (selected) {
+    selected.group.getWorldPosition(ring.position);
+    const base = selected.isStable ? 3.1 * selected.scale : 0.75 * selected.def.size * selected.scale * (selected.def.roof ? stable.scale : 1);
+    ring.scale.setScalar(base);
+    ring.position.y += selected.def.roof ? 0.05 : 0.34;
+    ring.material.opacity = 0.65 + 0.3 * Math.sin(time * 4);
+  }
+  renderer.render(scene, camera);
+  updateCountdown();
+  requestAnimationFrame(frame);
+}
+
+async function start() {
+  langUi();
+  buildPalette();
+  resize();
+  const model = await loadModel(STABLE.id);
+  model.scale.setScalar(STABLE.size);
+  stable.group.add(model);
+  model.traverse((o) => { if (o.isMesh) stable.meshes.push(o); });
+  const box = new THREE.Box3().setFromObject(model);
+  stable.height = box.max.y;
+  stable.half.set((box.max.x - box.min.x) * 0.5 * 0.9, (box.max.z - box.min.z) * 0.5 * 0.88);
+
+  let data = null;
+  try { if (location.hash.startsWith('#s=')) data = decode(location.hash.slice(3)); } catch { /* ignore a broken link */ }
+  if (!data) { try { data = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { /* ignore */ } }
+  try { await loadScene(data || DEFAULT_SCENE); } catch { await loadScene(DEFAULT_SCENE); }
+  if (location.hash.startsWith('#s=')) history.replaceState(null, '', location.pathname);
+  $('loading').classList.add('gone');
+  setTimeout(() => $('hint').classList.add('gone'), 9000);
+  frame();
+}
+start();
+
+if (import.meta.env.DEV) window.__nd = { THREE, loadModel, scene, camera, controls, stable, pieces, addPiece, serialize, renderer };

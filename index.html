@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Nacimiento Digital</title>
+  <meta name="description" content="Arma tu propio nacimiento en 3D." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700&family=Nunito:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="countdown" hidden>
+    <span class="cd-label" data-i18n="cdLabel"></span>
+    <span class="cd-time" id="cd-time"></span>
+  </div>
+
+  <header id="topbar">
+    <h1>Nacimiento Digital</h1>
+    <div class="actions">
+      <button id="btn-save" class="primary" data-i18n="save"></button>
+      <button id="btn-menu" aria-haspopup="true" aria-expanded="false" data-i18n-title="more">⋯</button>
+      <div id="menu" hidden>
+        <button id="btn-photo" data-i18n="photo"></button>
+        <button id="btn-link" data-i18n="link"></button>
+        <button id="btn-export" data-i18n="export"></button>
+        <button id="btn-import" data-i18n="import"></button>
+        <button id="btn-reset" class="danger" data-i18n="reset"></button>
+        <button id="btn-lang"></button>
+      </div>
+    </div>
+  </header>
+
+  <aside id="palette">
+    <h2 data-i18n="figures"></h2>
+    <div id="palette-grid"></div>
+  </aside>
+
+  <section id="skybar">
+    <div class="sky-row">
+      <label for="time" data-i18n="timeOfDay"></label>
+      <output id="time-out" for="time"></output>
+    </div>
+    <input id="time" type="range" min="0" max="24" step="0.05" value="21" />
+    <div class="presets">
+      <button data-time="0" data-i18n="night"></button>
+      <button data-time="6.3" data-i18n="dawn"></button>
+      <button data-time="12" data-i18n="noon"></button>
+      <button data-time="18.4" data-i18n="sunset"></button>
+    </div>
+    <label class="switch" for="cd-toggle"><input id="cd-toggle" type="checkbox" checked /><span data-i18n="cdToggle"></span></label>
+  </section>
+
+  <section id="selbar" hidden>
+    <strong id="sel-name"></strong>
+    <label><span data-i18n="rotate"></span><input id="sel-rot" type="range" min="-180" max="180" step="1" /></label>
+    <label><span data-i18n="size"></span><input id="sel-scale" type="range" min="0.5" max="2" step="0.01" /></label>
+    <div class="sel-buttons">
+      <button id="sel-dup" data-i18n="duplicate"></button>
+      <button id="sel-del" class="danger" data-i18n="remove"></button>
+      <button id="sel-close" aria-label="OK">✓</button>
+    </div>
+  </section>
+
+  <div id="hint" data-i18n="hint"></div>
+  <div id="toast" role="status" hidden></div>
+  <div id="loading"><div class="spinner"></div><span data-i18n="loading"></span></div>
+  <input id="file" type="file" accept="application/json,.json" hidden />
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+# Nacimiento Digital
+
+Arma tu propio nacimiento en 3D en el navegador. Three.js + Vite, listo para Vercel.
+
+```
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # dist/
+```
+
+## Qué hace
+
+- Paleta de figuras. María, José, el Niño Jesús, los tres Reyes Magos y el ángel solo pueden estar una vez; el resto se puede repetir.
+- El ángel solo se coloca sobre el techo del establo y se desliza por él.
+- El establo viene puesto; se puede mover, girar y escalar (primero tócalo para seleccionarlo). Las figuras que están dentro se mueven con él.
+- Pasto animado por el viento, cielo de 0 a 24 h (noche estrellada, amanecer, mediodía, atardecer).
+- Cuenta regresiva a Navidad sobre el establo (se puede ocultar).
+- Guardado en el dispositivo (localStorage), exportar/importar `.json`, enlace para compartir y foto.
+- Cámara: arrastrar para orbitar, rueda o pellizco para acercar.
+
+## Modelos
+
+`Models/` guarda los FBX y texturas originales (Git LFS, ~1.5 GB). La app usa las versiones optimizadas de
+`public/models/*.glb` (~40 mil triángulos, texturas WebP), generadas con:
+
+```
+# en una carpeta con: npm i three sharp meshoptimizer @gltf-transform/core @gltf-transform/functions @gltf-transform/extensions
+OUT=public/models node tools/convert.mjs <nombre> [triángulos] [tamaño de textura]
+node tools/thumbs.cjs   # miniaturas de la paleta, con `npm run dev` corriendo
+```
+
+Para añadir una figura: conviértela, agrégala en `src/catalog.js` y genera su miniatura.
+
+El ángel es por ahora un modelo provisional hecho con primitivas (`src/angel.js`), porque todavía no hay un
+FBX del ángel en `Models/`. Para usar uno real: conviértelo a `public/models/angel.glb` y quita `procedural: true`
+de su entrada en el catálogo.
