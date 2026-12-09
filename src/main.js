@@ -88,7 +88,7 @@ const ring = new THREE.Mesh(
 );
 ring.renderOrder = 10; ring.visible = false;
 scene.add(ring);
-// thin circles under each member of a group or multi-selection
+// thin circles under each figure of a loose multi-selection (a group shows only its own circle)
 const marks = new THREE.Group();
 const markGeo = new THREE.RingGeometry(0.92, 1, 40).rotateX(-Math.PI / 2);
 const markMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.6, depthTest: false, fog: false });
@@ -628,7 +628,8 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (picking && !multiMode) return; // Ctrl on empty ground: leave the selection alone
   // Inside a group the figures win over the big circle, which would otherwise swallow presses on the outer ones.
-  if (selected && !(selected.isCluster && p === selected) && ringHit(p === selected)) {
+  // With any figure under the pointer only the visible band of the circle counts, so a neighbour stays easy to pick.
+  if (selected && !(selected.isCluster && p === selected) && ringHit(!!p)) {
     tap = { x: e.clientX, y: e.clientY, piece: selected };
     controls.enabled = false;
     canvas.setPointerCapture(e.pointerId);
@@ -908,7 +909,7 @@ function frame() {
     ring.position.y += selected.def.roof ? 0.05 : 0.34;
     ring.material.opacity = 0.65 + 0.3 * Math.sin(time * 4);
   }
-  const ms = selected?.isCluster ? selected.members : [];
+  const ms = selected?.isCluster && !selected.gid ? selected.members : []; // a group shows only its own circle
   while (marks.children.length < ms.length) { const m = new THREE.Mesh(markGeo, markMat); m.renderOrder = 10; marks.add(m); }
   marks.children.forEach((m, i) => {
     m.visible = i < ms.length;
