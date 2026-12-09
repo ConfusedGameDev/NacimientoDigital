@@ -79,7 +79,7 @@ const stable = { type: STABLE.id, def: { ...STABLE, es: 'Establo', en: 'Stable' 
 stable.group.userData.piece = stable;
 scene.add(stable.group);
 const lantern = new THREE.PointLight(0xffb45e, 0, 10, 1.6);
-lantern.position.set(0, 1.7, 0.4);
+lantern.position.set(-0.55, 1.7, 0.4); // over the middle of the open room
 stable.group.add(lantern);
 
 const ring = new THREE.Mesh(
@@ -382,9 +382,10 @@ async function loadScene(data) {
 const DEFAULT_SCENE = {
   v: 1, time: 21, countdown: true, stable: { x: 0, z: -1, r: 0, s: 1 }, angel: null,
   pieces: [
-    { t: 'maria', x: -0.85, z: -0.75, r: 0.35, s: 1 },
-    { t: 'Jose', x: 0.9, z: -0.75, r: -0.35, s: 1 },
-    { t: 'babyjesus', x: 0, z: -0.45, r: 0, s: 1 },
+    // centred on the stable's open room, which sits left of the model's middle (a post and the stall are on the right)
+    { t: 'maria', x: -1.3, z: -0.75, r: 0.35, s: 1 },
+    { t: 'Jose', x: 0.2, z: -0.75, r: -0.35, s: 1 },
+    { t: 'babyjesus', x: -0.55, z: -0.45, r: 0, s: 1 },
   ],
 };
 let saveTimer = 0;
