@@ -18,6 +18,9 @@ npm run build    # dist/
 - Guardado en el dispositivo (localStorage), exportar/importar `.json`, enlace para compartir y foto.
 - Cámara: arrastrar para orbitar, rueda o pellizco para acercar; clic derecho, Shift+arrastrar, dos dedos o WASD/flechas para moverla.
 - Bloques de paja 1×1, 2×2 y 2×4 que se apilan y sobre los que se pueden subir figuras.
+- Antorchas que iluminan de verdad (hasta 6 por escena, 4 en móvil): tenues de día, intensas de noche. Modelo hecho en código (`src/torch.js`).
+- Música: botón ♪ de la barra superior. Es un arreglo lo-fi synthwave de «Noche de paz» (Gruber, 1818, dominio público) generado en el navegador con Web Audio (`src/music.js`), sin archivos de audio. Para cambiar de villancico basta editar `VERSE` y `CHORDS`.
+- Herramientas de depuración (menú ⋯): cuadrícula del suelo con celda ajustable, 1 × 1 m por defecto; la tecla G la muestra u oculta. No se guarda en la escena ni sale en la foto.
 
 ## Modelos
 

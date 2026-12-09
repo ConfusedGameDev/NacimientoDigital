@@ -1,7 +1,7 @@
 // Renders palette thumbnails into public/thumbs. Needs `npm run dev` on :5173 and Playwright.
 const { chromium } = require('playwright');
 const sharp = require(process.env.SHARP || 'sharp');
-const ids = ['maria','Jose','babyjesus','ReyMago1','ReyMago2','ReyMago3','angel','pastorcito','camello1','camello2','camello3','burrito','vaquita','Labubu','hay1','hay2','hay4'];
+const ids = ['maria','Jose','babyjesus','ReyMago1','ReyMago2','ReyMago3','angel','pastorcito','camello1','camello2','camello3','burrito','vaquita','Labubu','hay1','hay2','hay4','torch'];
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const p = await b.newPage();

@@ -20,6 +20,7 @@
   <header id="topbar">
     <h1>Nacimiento Digital</h1>
     <div class="actions">
+      <button id="btn-music" aria-pressed="false" data-i18n-title="music">♪</button>
       <button id="btn-save" class="primary" data-i18n="save"></button>
       <button id="btn-menu" aria-haspopup="true" aria-expanded="false" data-i18n-title="more">⋯</button>
       <div id="menu" hidden>
@@ -28,6 +29,7 @@
         <button id="btn-export" data-i18n="export"></button>
         <button id="btn-import" data-i18n="import"></button>
         <button id="btn-reset" class="danger" data-i18n="reset"></button>
+        <button id="btn-debug" data-i18n="debug"></button>
         <button id="btn-lang"></button>
       </div>
     </div>
@@ -51,6 +53,15 @@
       <button data-time="18.4" data-i18n="sunset"></button>
     </div>
     <label class="switch" for="cd-toggle"><input id="cd-toggle" type="checkbox" checked /><span data-i18n="cdToggle"></span></label>
+  </section>
+
+  <section id="debugbar" hidden>
+    <div class="sky-row">
+      <h2 data-i18n="debugTitle"></h2>
+      <button id="debug-close" data-i18n-title="close">✕</button>
+    </div>
+    <label class="switch" for="grid-toggle"><input id="grid-toggle" type="checkbox" /><span data-i18n="grid"></span></label>
+    <label class="field" for="grid-size"><span data-i18n="gridSize"></span><input id="grid-size" type="number" step="0.1" value="1" inputmode="decimal" /></label>
   </section>
 
   <section id="selbar" hidden>

@@ -8,6 +8,9 @@ import { createSky } from './sky.js';
 import { createGrass, GRASS_RADIUS } from './grass.js';
 import { makeAngel } from './angel.js';
 import { makeHay, HAY_CELL } from './hay.js';
+import { makeTorch, TORCH_LIGHT, TORCH_FLAME } from './torch.js';
+import { createDebugGrid, GRID_MIN, GRID_MAX } from './debug.js';
+import { createMusic, renderOffline } from './music.js';
 import { t, applyI18n, getLang, setLang } from './i18n.js';
 
 const STORAGE_KEY = 'nacimiento-digital-v1';
@@ -43,6 +46,7 @@ controls.zoomToCursor = true;
 
 const sky = createSky(scene);
 const grass = createGrass(scene, isMobile ? 45000 : 120000);
+const floorGrid = createDebugGrid(scene, GRASS_RADIUS);
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -50,13 +54,13 @@ const modelCache = new Map();
 function loadModel(id) {
   if (!modelCache.has(id)) {
     const def = byId[id];
-    const p = def?.hay ? Promise.resolve(makeHay(...def.hay)) : def?.procedural
+    const p = def?.hay ? Promise.resolve(makeHay(...def.hay)) : def?.torch ? Promise.resolve(makeTorch()) : def?.procedural
       ? Promise.resolve(makeAngel())
       : loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene);
     modelCache.set(id, p.then((root) => {
       root.traverse((o) => {
         if (!o.isMesh) return;
-        o.castShadow = true; o.receiveShadow = true;
+        o.castShadow = !o.userData.noShadow; o.receiveShadow = !o.userData.noShadow;
         for (const k of ['map', 'normalMap', 'roughnessMap']) if (o.material[k]) o.material[k].anisotropy = Math.min(8, maxAniso);
       });
       return root;
@@ -92,6 +96,8 @@ function makePiece(type, model) {
   inst.rotation.y = def.yaw || 0;
   group.add(inst);
   const piece = { uid: uid++, type, def, group, rot: 0, scale: 1 };
+  const light = inst.getObjectByName(TORCH_LIGHT);
+  if (light) piece.torch = { light, flame: inst.getObjectByName(TORCH_FLAME), seed: Math.random() * 100 };
   group.userData.piece = piece;
   return piece;
 }
@@ -159,6 +165,8 @@ function moveStable(change) {
   applyTransform(stable);
 }
 const countOf = (type) => (type === 'angel' ? (angel ? 1 : 0) : pieces.filter((p) => p.type === type).length);
+// How many of a kind fit in the scene. Torches are capped because every one is a real light.
+const capOf = (def) => (def.unique ? 1 : def.max ? (isMobile ? Math.min(def.max, 4) : def.max) : Infinity);
 
 // Roof lookup: cast straight down on the stable and keep the highest, most frontal hit.
 const ray = new THREE.Raycaster();
@@ -188,9 +196,9 @@ function freeSpot() {
 async function addPiece(type, opts = {}) {
   const def = byId[type];
   if (!def) return null;
-  if (def.unique && countOf(type) > 0) return null;
+  if (countOf(type) >= capOf(def)) return null;
   const model = await loadModel(type);
-  if (def.unique && countOf(type) > 0) return null; // raced with another add
+  if (countOf(type) >= capOf(def)) return null; // raced with another add
   const p = makePiece(type, model);
   if (def.roof) {
     const pos = opts.pos || roofDefault();
@@ -296,7 +304,7 @@ $('sel-dup').addEventListener('click', async () => {
   const s = selected;
   if (!s || s.isStable || s.def.unique) return;
   const p = await addPiece(s.type, { rot: s.rot, scale: s.scale });
-  if (p) { select(p); changed(); }
+  if (p) { select(p); changed(); } else if (s.def.max) toast(t('maxReached'));
 });
 // WASD / arrow keys walk the camera across the scene.
 const MOVE = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
@@ -319,6 +327,7 @@ function moveCamera(dt) {
 addEventListener('keydown', (e) => {
   if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
   if (MOVE[e.code] && !e.ctrlKey && !e.metaKey) { held.add(e.code); e.preventDefault(); return; }
+  if (e.code === 'KeyG' && !e.ctrlKey && !e.metaKey && !e.altKey) { floorGrid.setVisible(!floorGrid.visible); syncDebug(); return; }
   if (!selected) return;
   if (e.key === 'Delete' || e.key === 'Backspace') removePiece(selected);
   else if (e.key === 'Escape') select(null);
@@ -336,7 +345,7 @@ function buildPalette() {
     b.addEventListener('click', async () => {
       if (def.unique && countOf(def.id)) { select(def.roof ? angel : pieces.find((p) => p.type === def.id)); return; }
       const p = await addPiece(def.id);
-      if (p) { select(p); changed(); if (def.roof) toast(t('roofOnly')); }
+      if (p) { select(p); changed(); if (def.roof) toast(t('roofOnly')); } else if (def.max) toast(t('maxReached'));
     });
     grid.append(b);
   }
@@ -450,12 +459,14 @@ canvas.addEventListener('pointerup', pointerEnd);
 canvas.addEventListener('pointercancel', pointerEnd);
 
 // ---------- sky, countdown, top bar ----------
+let torchLevel = 1.5;
 function setTime(h) {
   $('time').value = h;
   const hh = Math.floor(h) % 24, mm = Math.floor((h % 1) * 60);
   $('time-out').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   sky.setTime(h);
   lantern.intensity = sky.night * 9;
+  torchLevel = 1.5 + 7.5 * sky.night; // a flame barely shows in daylight
   scene.environmentIntensity = 0.18 + 0.6 * (1 - sky.night);
 }
 $('time').addEventListener('input', (e) => { setTime(+e.target.value); changed(); });
@@ -504,9 +515,11 @@ $('btn-menu').addEventListener('click', (e) => { e.stopPropagation(); menu.hidde
 addEventListener('click', () => { menu.hidden = true; });
 $('btn-photo').addEventListener('click', () => {
   ring.visible = false;
+  floorGrid.object.visible = false;
   renderer.render(scene, camera);
   canvas.toBlob((b) => { const u = URL.createObjectURL(b); download('nacimiento.png', u); setTimeout(() => URL.revokeObjectURL(u), 5000); });
   ring.visible = !!selected;
+  floorGrid.object.visible = floorGrid.visible;
 });
 $('btn-link').addEventListener('click', async () => {
   const url = `${location.origin}${location.pathname}#s=${encode(serialize())}`;
@@ -528,6 +541,43 @@ $('btn-reset').addEventListener('click', async () => {
 function langUi() { applyI18n(); $('btn-lang').textContent = t('lang'); refreshPalette(); lastCd = ''; if (selected) select(selected); }
 $('btn-lang').addEventListener('click', () => setLang(getLang() === 'es' ? 'en' : 'es') || langUi());
 
+// ---------- debug tools ----------
+function syncDebug() {
+  $('grid-toggle').checked = floorGrid.visible;
+  $('grid-size').value = floorGrid.size;
+  floorGrid.save({ panel: !$('debugbar').hidden });
+}
+{
+  const d = floorGrid.load();
+  floorGrid.setSize(d.size ?? 1);
+  floorGrid.setVisible(d.grid);
+  $('debugbar').hidden = !d.panel;
+  $('grid-size').min = GRID_MIN; $('grid-size').max = GRID_MAX;
+  syncDebug();
+}
+$('btn-debug').addEventListener('click', () => { $('debugbar').hidden = !$('debugbar').hidden; syncDebug(); });
+$('debug-close').addEventListener('click', () => { $('debugbar').hidden = true; syncDebug(); });
+$('grid-toggle').addEventListener('change', (e) => { floorGrid.setVisible(e.target.checked); syncDebug(); });
+// Follow the field while typing, but only rewrite it once the edit is committed.
+$('grid-size').addEventListener('input', (e) => {
+  const v = +e.target.value;
+  if (v >= GRID_MIN && v <= GRID_MAX) { floorGrid.setSize(v); floorGrid.save({ panel: true }); }
+});
+$('grid-size').addEventListener('change', syncDebug);
+
+// ---------- music ----------
+const music = createMusic();
+function setMusic(on) {
+  if (on) music.start(); else music.stop();
+  $('btn-music').setAttribute('aria-pressed', String(on));
+  try { localStorage.setItem('nd-music', on ? '1' : '0'); } catch { /* storage blocked */ }
+}
+$('btn-music').addEventListener('click', () => setMusic(!music.playing));
+// Browsers only allow sound after a gesture, so a remembered "on" waits for the first press.
+if (localStorage.getItem('nd-music') === '1') {
+  addEventListener('pointerdown', (e) => { if (!music.playing && e.target !== $('btn-music')) setMusic(true); }, { once: true, capture: true });
+}
+
 // ---------- loop ----------
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -545,6 +595,13 @@ function frame() {
   if (controls.target.y < 0.2) controls.target.y = 0.2;
   grass.uniforms.uTime.value = time;
   sky.update(time, camera);
+  for (const p of pieces) {
+    if (!p.torch) continue;
+    const s = p.torch.seed, f = 0.86 + 0.09 * Math.sin(time * 11 + s) + 0.05 * Math.sin(time * 23.7 + s * 2.3);
+    p.torch.light.intensity = torchLevel * f;
+    p.torch.flame.scale.set(0.94 + 0.08 * Math.sin(time * 17 + s), 0.9 + 0.35 * (f - 0.72), 0.94 + 0.08 * Math.cos(time * 13 + s));
+    p.torch.flame.rotation.z = 0.07 * Math.sin(time * 7 + s);
+  }
   if (selected) {
     selected.group.getWorldPosition(ring.position);
     const base = selected.isStable ? 3.1 * selected.scale : selected.def.hay ? 0.62 * HAY_CELL * Math.hypot(...selected.def.hay) * selected.scale : 0.75 * selected.def.size * selected.scale * (selected.def.roof ? stable.scale : 1);
@@ -580,4 +637,4 @@ async function start() {
 }
 start();
 
-if (import.meta.env.DEV) window.__nd = { THREE, loadModel, scene, camera, controls, stable, pieces, addPiece, serialize, renderer };
+if (import.meta.env.DEV) window.__nd = { THREE, loadModel, scene, camera, controls, stable, pieces, addPiece, serialize, renderer, floorGrid, music, renderOffline, setTime };
