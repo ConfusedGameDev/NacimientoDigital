@@ -82,7 +82,7 @@ lantern.position.set(0, 1.7, 0.4);
 stable.group.add(lantern);
 
 const ring = new THREE.Mesh(
-  new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2),
+  new THREE.RingGeometry(0.8, 1, 48).rotateX(-Math.PI / 2),
   new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.9, depthTest: false, fog: false }),
 );
 ring.renderOrder = 10; ring.visible = false;
@@ -327,6 +327,7 @@ function moveCamera(dt) {
 addEventListener('keydown', (e) => {
   if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
   if (MOVE[e.code] && !e.ctrlKey && !e.metaKey) { held.add(e.code); e.preventDefault(); return; }
+  if (e.code === 'KeyH' && !e.ctrlKey && !e.metaKey && !e.altKey) { setUiHidden(!document.body.classList.contains('ui-hidden')); return; }
   if (e.code === 'KeyG' && !e.ctrlKey && !e.metaKey && !e.altKey) { floorGrid.setVisible(!floorGrid.visible); syncDebug(); return; }
   if (!selected) return;
   if (e.key === 'Delete' || e.key === 'Backspace') removePiece(selected);
@@ -370,7 +371,7 @@ const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const tmpV = new THREE.Vector3();
 let drag = null; // { piece, offset, moved }
 let tap = null; // { x, y, piece } a press that may become a click
-const pointers = new Set();
+const pointers = new Map(); // pointer id -> last screen position
 
 function setNdc(e, ox = 0, oy = 0) {
   const r = canvas.getBoundingClientRect();
@@ -404,11 +405,50 @@ function roofHit() {
   const local = stable.group.worldToLocal(h.point.clone());
   return local.y > stable.height * 0.55 ? local : null;
 }
+const SCALE_MIN = 0.5, SCALE_MAX = 2;
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+function scaleTo(p, s) {
+  edit(p, () => { p.scale = THREE.MathUtils.clamp(s, SCALE_MIN, SCALE_MAX); });
+  if (p === selected) $('sel-scale').value = p.scale;
+}
+// The selection circle is a handle: dragging along it turns the piece.
+const ringPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function ringPoint() { ringPlane.constant = -ring.position.y; return ray.ray.intersectPlane(ringPlane, tmpV); }
+function ringHit(tight) {
+  if (!selected || !ringPoint()) return false;
+  const d = Math.hypot(tmpV.x - ring.position.x, tmpV.z - ring.position.z) / ring.scale.x;
+  // The circle floats above the grass and is drawn over the piece, so it wins where they overlap:
+  // there only the visible band counts, elsewhere it is a little wider, for fingers.
+  return tight ? d > 0.78 && d < 1.02 : d > 0.66 && d < 1.16;
+}
+const ringAngle = () => Math.atan2(tmpV.x - ring.position.x, tmpV.z - ring.position.z);
+function pinchDist() {
+  const [a, b] = [...pointers.values()];
+  return Math.hypot(a.x - b.x, a.y - b.y) || 1;
+}
 canvas.addEventListener('pointerdown', (e) => {
-  pointers.add(e.pointerId);
-  if (pointers.size > 1) { endDrag(); tap = null; return; } // second finger: let the camera pinch
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size > 1) {
+    // Second finger: if the first one is on a piece, pinching resizes it; otherwise the camera pinches.
+    const p = pointers.size === 2 ? drag?.piece || tap?.piece : null;
+    endDrag(); tap = null;
+    if (p) {
+      select(p);
+      controls.enabled = false;
+      drag = { piece: p, pinch: { d: pinchDist(), s: p.scale } };
+    }
+    return;
+  }
   if (e.button !== 0) return;
   const p = pick(e);
+  if (selected && ringHit(p === selected)) {
+    tap = { x: e.clientX, y: e.clientY, piece: selected };
+    controls.enabled = false;
+    canvas.setPointerCapture(e.pointerId);
+    drag = { piece: selected, rotate: { a: ringAngle(), r: selected.rot } };
+    canvas.style.cursor = 'grabbing';
+    return;
+  }
   tap = { x: e.clientX, y: e.clientY, piece: p };
   // The stable only drags once it is selected, so orbiting over it stays easy.
   if (!p || (p.isStable && selected !== p)) return;
@@ -425,9 +465,20 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.style.cursor = 'grabbing';
 }, true);
 canvas.addEventListener('pointermove', (e) => {
-  if (!drag) return;
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!drag) {
+    if (e.pointerType === 'mouse' && selected) { setNdc(e); canvas.style.cursor = ringHit() ? 'grab' : ''; }
+    return;
+  }
   const p = drag.piece;
-  if (p.def.roof) {
+  if (drag.pinch) {
+    if (pointers.size === 2) scaleTo(p, drag.pinch.s * pinchDist() / drag.pinch.d);
+  } else if (drag.rotate) {
+    setNdc(e);
+    if (!ringPoint()) return;
+    edit(p, () => { p.rot = wrapAngle(drag.rotate.r + ringAngle() - drag.rotate.a); });
+    $('sel-rot').value = THREE.MathUtils.radToDeg(p.rot);
+  } else if (p.def.roof) {
     setNdc(e, drag.ox, drag.oy);
     const local = roofHit();
     if (local) p.group.position.copy(local);
@@ -457,6 +508,12 @@ function pointerEnd(e) {
 }
 canvas.addEventListener('pointerup', pointerEnd);
 canvas.addEventListener('pointercancel', pointerEnd);
+// The wheel resizes the selected piece while the pointer is on it (or it is being held); elsewhere it zooms.
+canvas.addEventListener('wheel', (e) => {
+  if (!selected || !(drag || pick(e) === selected || ringHit())) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  scaleTo(selected, selected.scale * Math.exp(-e.deltaY * 0.0012));
+}, { capture: true, passive: false });
 
 // ---------- sky, countdown, top bar ----------
 let torchLevel = 1.5;
@@ -573,6 +630,20 @@ function setMusic(on) {
   try { localStorage.setItem('nd-music', on ? '1' : '0'); } catch { /* storage blocked */ }
 }
 $('btn-music').addEventListener('click', () => setMusic(!music.playing));
+{
+  const v = parseFloat(localStorage.getItem('nd-volume'));
+  if (Number.isFinite(v)) $('volume').value = v;
+  music.setVolume(+$('volume').value);
+}
+$('volume').addEventListener('input', (e) => {
+  music.setVolume(+e.target.value);
+  try { localStorage.setItem('nd-volume', e.target.value); } catch { /* storage blocked */ }
+});
+
+// ---------- hide the interface ----------
+function setUiHidden(on) { document.body.classList.toggle('ui-hidden', on); }
+$('btn-hide').addEventListener('click', () => setUiHidden(true));
+$('btn-show').addEventListener('click', () => setUiHidden(false));
 // Browsers only allow sound after a gesture, so a remembered "on" waits for the first press.
 if (localStorage.getItem('nd-music') === '1') {
   addEventListener('pointerdown', (e) => { if (!music.playing && e.target !== $('btn-music')) setMusic(true); }, { once: true, capture: true });

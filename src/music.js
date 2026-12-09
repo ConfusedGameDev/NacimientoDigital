@@ -3,7 +3,7 @@
 
 const E = 60 / (48 * 3); // seconds per eighth note: 6/8 at 48 dotted quarters a minute
 const BAR = 6; // eighths per bar
-const VOLUME = 0.55;
+const VOLUME = 0.8; // output gain with the volume slider at its maximum
 
 const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const midi = (s) => NOTE[s[0]] + 12 * (+s[1] + 1);
@@ -239,7 +239,7 @@ function playStep(g, step, t) {
 }
 
 export function createMusic() {
-  let g = null, timer = 0, step = 0, next = 0;
+  let g = null, timer = 0, step = 0, next = 0, level = 0.7;
   const tick = () => {
     if (!g || g.ctx.state !== 'running') return;
     const now = g.ctx.currentTime;
@@ -254,9 +254,13 @@ export function createMusic() {
       g = buildGraph(ctx);
       ctx.resume();
       step = 0; next = ctx.currentTime + 0.15;
-      g.out.gain.setTargetAtTime(VOLUME, ctx.currentTime, 0.5);
+      g.out.gain.setTargetAtTime(VOLUME * level, ctx.currentTime, 0.5);
       timer = setInterval(tick, 25);
       api.playing = true;
+    },
+    setVolume(v) {
+      level = Math.min(1, Math.max(0, +v || 0));
+      if (g) g.out.gain.setTargetAtTime(VOLUME * level, g.ctx.currentTime, 0.04);
     },
     stop() {
       if (!api.playing) return;
@@ -276,7 +280,7 @@ export function createMusic() {
 export function renderOffline(seconds, sampleRate = 44100) {
   const ctx = new OfflineAudioContext(2, Math.floor(seconds * sampleRate), sampleRate);
   const g = buildGraph(ctx);
-  g.out.gain.value = VOLUME;
+  g.out.gain.value = VOLUME * 0.7;
   // Schedule a second at a time, as live playback does, so finished voices are released.
   let step = 0, next = 0.05;
   const fill = (until) => { while (next < until) { playStep(g, step % TOTAL, next); next += E; step++; } };

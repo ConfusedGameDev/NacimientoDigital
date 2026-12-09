@@ -20,6 +20,8 @@ npm run build    # dist/
 - Bloques de paja 1×1, 2×2 y 2×4 que se apilan y sobre los que se pueden subir figuras.
 - Antorchas que iluminan de verdad (hasta 6 por escena, 4 en móvil): tenues de día, intensas de noche. Modelo hecho en código (`src/torch.js`).
 - Música: botón ♪ de la barra superior. Es un arreglo lo-fi synthwave de «Noche de paz» (Gruber, 1818, dominio público) generado en el navegador con Web Audio (`src/music.js`), sin archivos de audio. Para cambiar de villancico basta editar `VERSE` y `CHORDS`.
+- Figuras: arrastrar para mover; arrastrar el círculo de selección para girar; rueda del ratón sobre la figura (o mientras se sujeta) o pellizco con dos dedos para cambiar el tamaño.
+- Control de volumen en el panel de la hora; botón ◐ (o tecla H) para ocultar y mostrar la interfaz.
 - Herramientas de depuración (menú ⋯): cuadrícula del suelo con celda ajustable, 1 × 1 m por defecto; la tecla G la muestra u oculta. No se guarda en la escena ni sale en la foto.
 
 ## Modelos
