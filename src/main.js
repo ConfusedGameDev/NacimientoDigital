@@ -95,17 +95,18 @@ const markMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true
 scene.add(marks);
 
 const HAY_MAX = 6; // cells per side
-const clampHay = (h) => h.map((n) => Math.min(HAY_MAX, Math.max(1, Math.round(+n) || 1)));
+// [width, length, height] in cells; older data has no height
+const clampHay = (h) => [0, 1, 2].map((i) => Math.min(HAY_MAX, Math.max(1, Math.round(+h[i]) || 1)));
 function hayMesh(dims) {
   const m = makeHay(...dims);
   m.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   return m;
 }
 // Hay blocks are built to size, so changing the size swaps the mesh.
-function setHaySize(p, w, d) {
+function setHaySize(p, w, d, h) {
   p.inst.removeFromParent();
   p.inst.traverse((o) => o.geometry?.dispose());
-  p.hay = clampHay([w, d]);
+  p.hay = clampHay([w, d, h]);
   p.inst = hayMesh(p.hay);
   p.group.add(p.inst);
   applyTransform(p);
@@ -133,7 +134,7 @@ let nextGid = 1;
 let multiMode = false; // touch: after a long press, taps add or remove pieces
 const groupable = (p) => !!p && !p.isStable && !p.isCluster && !p.def.roof;
 const groupOf = (gid) => pieces.filter((p) => p.gid === gid);
-const pieceRadius = (p) => (p.hay ? 0.62 * HAY_CELL * Math.hypot(...p.hay) : 0.75 * p.def.size) * p.scale;
+const pieceRadius = (p) => (p.hay ? 0.62 * HAY_CELL * Math.hypot(p.hay[0], p.hay[1]) : 0.75 * p.def.size) * p.scale;
 const selMembers = () => (selected?.isCluster ? selected.members : groupable(selected) ? [selected] : []);
 function makeCluster(members) {
   const c = new THREE.Vector3();
@@ -351,7 +352,7 @@ function serialize() {
     countdown: $('cd-toggle').checked,
     stable: tr(stable),
     angel: angel ? { ...tr(angel), y: r3(angel.group.position.y) } : null,
-    pieces: pieces.map((p) => ({ t: p.type, ...tr(p), ...(p.hay ? { w: p.hay[0], d: p.hay[1] } : {}), ...(p.gid ? { g: gids.indexOf(p.gid) + 1 } : {}) })),
+    pieces: pieces.map((p) => ({ t: p.type, ...tr(p), ...(p.hay ? { w: p.hay[0], d: p.hay[1], h: p.hay[2] } : {}), ...(p.gid ? { g: gids.indexOf(p.gid) + 1 } : {}) })),
   };
 }
 const num = (v, d, lo, hi) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
@@ -367,7 +368,7 @@ async function loadScene(data) {
   for (const d of data.pieces.slice(0, 200)) {
     if (!byId[d.t] || byId[d.t].roof) continue;
     const def = byId[d.t]; // older scenes stored fixed-size hay blocks under their own ids
-    const made = await addPiece(def.alias || d.t, { hay: def.hay && [d.w ?? def.hay[0], d.d ?? def.hay[1]], pos: { x: num(d.x, 0, -LIMIT, LIMIT), z: num(d.z, 0, -LIMIT, LIMIT) }, rot: num(d.r, 0, -10, 10), scale: num(d.s, 1, 0.5, 2) });
+    const made = await addPiece(def.alias || d.t, { hay: def.hay && [d.w ?? def.hay[0], d.d ?? def.hay[1], d.h], pos: { x: num(d.x, 0, -LIMIT, LIMIT), z: num(d.z, 0, -LIMIT, LIMIT) }, rot: num(d.r, 0, -10, 10), scale: num(d.s, 1, 0.5, 2) });
     if (made && d.g) made.gid = num(d.g, 0, 0, 999) | 0 || null;
   }
   cleanupGroups();
@@ -406,7 +407,7 @@ function select(p) {
   $('sel-rot').value = deg;
   $('sel-scale').value = p.scale;
   $('sel-hay').hidden = !p.hay;
-  if (p.hay) { $('sel-hay-w').value = p.hay[0]; $('sel-hay-d').value = p.hay[1]; }
+  if (p.hay) ['w', 'd', 'h'].forEach((k, i) => { $(`sel-hay-${k}`).value = p.hay[i]; $(`sel-hay-${k}-out`).textContent = p.hay[i]; });
   $('sel-dup').hidden = !!(p.isStable || p.def.unique);
   $('sel-del').hidden = !!p.isStable;
   $('sel-group').hidden = !canGroup();
@@ -415,13 +416,13 @@ function select(p) {
 function edit(p, change) { if (p.isStable) moveStable(change); else { change(); applyTransform(p); } changed(); }
 $('sel-rot').addEventListener('input', (e) => { if (selected) edit(selected, () => { selected.rot = THREE.MathUtils.degToRad(+e.target.value); }); });
 $('sel-scale').addEventListener('input', (e) => { if (selected) edit(selected, () => { selected.scale = +e.target.value; }); });
-for (const id of ['sel-hay-w', 'sel-hay-d']) {
+for (const id of ['sel-hay-w', 'sel-hay-d', 'sel-hay-h']) {
   $(id).max = HAY_MAX;
   $(id).addEventListener('input', () => {
-    const w = +$('sel-hay-w').value, d = +$('sel-hay-d').value;
-    if (selected?.hay && w >= 1 && d >= 1) setHaySize(selected, w, d);
+    if (!selected?.hay) return;
+    setHaySize(selected, +$('sel-hay-w').value, +$('sel-hay-d').value, +$('sel-hay-h').value);
+    $(`${id}-out`).textContent = $(id).value;
   });
-  $(id).addEventListener('change', () => { if (selected?.hay) select(selected); }); // show the clamped values
 }
 $('sel-del').addEventListener('click', () => removePiece(selected));
 $('sel-close').addEventListener('click', () => select(null));

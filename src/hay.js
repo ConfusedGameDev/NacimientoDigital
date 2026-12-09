@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
-export const HAY_CELL = 0.6; // world size of one block cell; blocks are one cell tall
+export const HAY_CELL = 0.6; // world size of one block cell
 
 let strawMat, twineMat;
 function materials() {
@@ -26,17 +26,17 @@ function materials() {
   twineMat = new THREE.MeshStandardMaterial({ color: 0x7a4a22, roughness: 0.8 });
 }
 
-// A hay block of w x d cells with its base on y = 0.
-export function makeHay(w, d) {
+// A hay block of w x d cells and h cells tall, with its base on y = 0.
+export function makeHay(w, d, h = 1) {
   materials();
-  const U = HAY_CELL, sx = w * U, sz = d * U, g = new THREE.Group();
-  const bale = new THREE.Mesh(new RoundedBoxGeometry(sx, U, sz, 3, 0.06), strawMat);
-  bale.position.y = U / 2;
+  const U = HAY_CELL, sx = w * U, sy = h * U, sz = d * U, g = new THREE.Group();
+  const bale = new THREE.Mesh(new RoundedBoxGeometry(sx, sy, sz, 3, 0.06), strawMat);
+  bale.position.y = sy / 2;
   g.add(bale);
   const n = d > 1 ? d : 2; // twine bands across the long side
   for (let i = 0; i < n; i++) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.012, U + 0.012, 0.035), twineMat);
-    band.position.set(0, U / 2, ((i + 0.5) / n - 0.5) * sz * (d > 1 ? 1 : 0.9));
+    const band = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.012, sy + 0.012, 0.035), twineMat);
+    band.position.set(0, sy / 2, ((i + 0.5) / n - 0.5) * sz * (d > 1 ? 1 : 0.9));
     g.add(band);
   }
   return g;

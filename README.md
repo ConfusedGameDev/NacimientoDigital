@@ -17,7 +17,7 @@ npm run build    # dist/
 - Cuenta regresiva a Navidad sobre el establo (se puede ocultar).
 - Guardado en el dispositivo (localStorage), exportar/importar `.json`, enlace para compartir y foto.
 - Cámara: arrastrar para orbitar, rueda o pellizco para acercar; clic derecho, Shift+arrastrar, dos dedos o WASD/flechas para moverla.
-- Bloques de paja que se apilan y sobre los que se pueden subir figuras. Se crean de 1×1 y su ancho y largo (hasta 6×6) se ajustan en el panel de la figura seleccionada.
+- Bloques de paja que se apilan y sobre los que se pueden subir figuras. Se crean de 1×1×1 y su ancho, largo y alto (de 1 a 6 celdas cada uno) se ajustan con deslizadores en el panel de la figura seleccionada.
 - Antorchas que iluminan de verdad (hasta 6 por escena, 4 en móvil): tenues de día, intensas de noche. Modelo hecho en código (`src/torch.js`).
 - Música: botón ♪ de la barra superior. Es un arreglo lo-fi synthwave de «Noche de paz» (Gruber, 1818, dominio público) generado en el navegador con Web Audio (`src/music.js`), sin archivos de audio. Para cambiar de villancico basta editar `VERSE` y `CHORDS`.
 - Figuras: arrastrar para mover; arrastrar el círculo de selección para girar; rueda del ratón sobre la figura (o mientras se sujeta) o pellizco con dos dedos para cambiar el tamaño.
