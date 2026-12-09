@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CATALOG, STABLE, byId } from './catalog.js';
+import { encodeScene, decodeScene } from './qrlink.js';
 import { createSky } from './sky.js';
 import { createGrass, GRASS_RADIUS } from './grass.js';
 import { makeAngel } from './angel.js';
@@ -88,14 +89,32 @@ const ring = new THREE.Mesh(
 ring.renderOrder = 10; ring.visible = false;
 scene.add(ring);
 
-function makePiece(type, model) {
+const HAY_MAX = 6; // cells per side
+const clampHay = (h) => h.map((n) => Math.min(HAY_MAX, Math.max(1, Math.round(+n) || 1)));
+function hayMesh(dims) {
+  const m = makeHay(...dims);
+  m.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+  return m;
+}
+// Hay blocks are built to size, so changing the size swaps the mesh.
+function setHaySize(p, w, d) {
+  p.inst.removeFromParent();
+  p.inst.traverse((o) => o.geometry?.dispose());
+  p.hay = clampHay([w, d]);
+  p.inst = hayMesh(p.hay);
+  p.group.add(p.inst);
+  applyTransform(p);
+  changed();
+}
+function makePiece(type, model, hay) {
   const def = byId[type];
   const group = new THREE.Group();
-  const inst = model.clone();
+  const inst = hay ? hayMesh(hay) : model.clone();
   inst.scale.setScalar(def.size);
   inst.rotation.y = def.yaw || 0;
   group.add(inst);
-  const piece = { uid: uid++, type, def, group, rot: 0, scale: 1 };
+  const piece = { uid: uid++, type, def, group, inst, rot: 0, scale: 1 };
+  if (hay) piece.hay = hay;
   const light = inst.getObjectByName(TORCH_LIGHT);
   if (light) piece.torch = { light, flame: inst.getObjectByName(TORCH_FLAME), seed: Math.random() * 100 };
   group.userData.piece = piece;
@@ -127,7 +146,7 @@ function restY(p, hay) {
   if (!hay.length) return y;
   const pts = [[0, 0]];
   if (p.def.hay) { // a block also checks its corners, so it never sinks into a neighbour
-    const hx = p.def.hay[0] * HAY_CELL * 0.5 * p.scale - 0.1, hz = p.def.hay[1] * HAY_CELL * 0.5 * p.scale - 0.1;
+    const hx = p.hay[0] * HAY_CELL * 0.5 * p.scale - 0.1, hz = p.hay[1] * HAY_CELL * 0.5 * p.scale - 0.1;
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
     for (const [x, z] of [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz]]) pts.push([x * c + z * s, -x * s + z * c]);
   }
@@ -199,7 +218,7 @@ async function addPiece(type, opts = {}) {
   if (countOf(type) >= capOf(def)) return null;
   const model = await loadModel(type);
   if (countOf(type) >= capOf(def)) return null; // raced with another add
-  const p = makePiece(type, model);
+  const p = makePiece(type, model, def.hay && clampHay(opts.hay || def.hay));
   if (def.roof) {
     const pos = opts.pos || roofDefault();
     p.group.position.set(pos.x, pos.y, pos.z);
@@ -243,7 +262,7 @@ function serialize() {
     countdown: $('cd-toggle').checked,
     stable: tr(stable),
     angel: angel ? { ...tr(angel), y: r3(angel.group.position.y) } : null,
-    pieces: pieces.map((p) => ({ t: p.type, ...tr(p) })),
+    pieces: pieces.map((p) => ({ t: p.type, ...tr(p), ...(p.hay ? { w: p.hay[0], d: p.hay[1] } : {}) })),
   };
 }
 const num = (v, d, lo, hi) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
@@ -258,7 +277,8 @@ async function loadScene(data) {
   $('cd-toggle').checked = data.countdown !== false;
   for (const d of data.pieces.slice(0, 200)) {
     if (!byId[d.t] || byId[d.t].roof) continue;
-    await addPiece(d.t, { pos: { x: num(d.x, 0, -LIMIT, LIMIT), z: num(d.z, 0, -LIMIT, LIMIT) }, rot: num(d.r, 0, -10, 10), scale: num(d.s, 1, 0.5, 2) });
+    const def = byId[d.t]; // older scenes stored fixed-size hay blocks under their own ids
+    await addPiece(def.alias || d.t, { hay: def.hay && [d.w ?? def.hay[0], d.d ?? def.hay[1]], pos: { x: num(d.x, 0, -LIMIT, LIMIT), z: num(d.z, 0, -LIMIT, LIMIT) }, rot: num(d.r, 0, -10, 10), scale: num(d.s, 1, 0.5, 2) });
   }
   if (data.angel) {
     const a = data.angel;
@@ -292,18 +312,28 @@ function select(p) {
   if (deg > 180) deg -= 360; else if (deg < -180) deg += 360;
   $('sel-rot').value = deg;
   $('sel-scale').value = p.scale;
+  $('sel-hay').hidden = !p.hay;
+  if (p.hay) { $('sel-hay-w').value = p.hay[0]; $('sel-hay-d').value = p.hay[1]; }
   $('sel-dup').hidden = !!(p.isStable || p.def.unique);
   $('sel-del').hidden = !!p.isStable;
 }
 function edit(p, change) { if (p.isStable) moveStable(change); else { change(); applyTransform(p); } changed(); }
 $('sel-rot').addEventListener('input', (e) => { if (selected) edit(selected, () => { selected.rot = THREE.MathUtils.degToRad(+e.target.value); }); });
 $('sel-scale').addEventListener('input', (e) => { if (selected) edit(selected, () => { selected.scale = +e.target.value; }); });
+for (const id of ['sel-hay-w', 'sel-hay-d']) {
+  $(id).max = HAY_MAX;
+  $(id).addEventListener('input', () => {
+    const w = +$('sel-hay-w').value, d = +$('sel-hay-d').value;
+    if (selected?.hay && w >= 1 && d >= 1) setHaySize(selected, w, d);
+  });
+  $(id).addEventListener('change', () => { if (selected?.hay) select(selected); }); // show the clamped values
+}
 $('sel-del').addEventListener('click', () => removePiece(selected));
 $('sel-close').addEventListener('click', () => select(null));
 $('sel-dup').addEventListener('click', async () => {
   const s = selected;
   if (!s || s.isStable || s.def.unique) return;
-  const p = await addPiece(s.type, { rot: s.rot, scale: s.scale });
+  const p = await addPiece(s.type, { rot: s.rot, scale: s.scale, hay: s.hay });
   if (p) { select(p); changed(); } else if (s.def.max) toast(t('maxReached'));
 });
 // WASD / arrow keys walk the camera across the scene.
@@ -570,14 +600,41 @@ $('btn-save').addEventListener('click', () => { saveNow(); toast(t('saved')); })
 const menu = $('menu');
 $('btn-menu').addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; $('btn-menu').setAttribute('aria-expanded', String(!menu.hidden)); });
 addEventListener('click', () => { menu.hidden = true; });
-$('btn-photo').addEventListener('click', () => {
-  ring.visible = false;
-  floorGrid.object.visible = false;
-  renderer.render(scene, camera);
-  canvas.toBlob((b) => { const u = URL.createObjectURL(b); download('nacimiento.png', u); setTimeout(() => URL.revokeObjectURL(u), 5000); });
-  ring.visible = !!selected;
-  floorGrid.object.visible = floorGrid.visible;
+// Renders one clean frame (no selection circle, no debug grid) and hands it over as a PNG.
+function capture() {
+  return new Promise((resolve) => {
+    ring.visible = false;
+    floorGrid.object.visible = false;
+    renderer.render(scene, camera);
+    canvas.toBlob(resolve);
+    ring.visible = !!selected;
+    floorGrid.object.visible = floorGrid.visible;
+  });
+}
+function saveBlob(name, blob) { const u = URL.createObjectURL(blob); download(name, u); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+// Opens the system share sheet with the image; browsers without it get a download instead.
+async function shareBlob(name, blob) {
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Nacimiento Digital' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  saveBlob(name, blob);
+  toast(t('shareFallback'));
+}
+$('btn-photo').addEventListener('click', async () => saveBlob('nacimiento.png', await capture()));
+$('btn-share-img').addEventListener('click', async () => shareBlob('nacimiento.png', await capture()));
+
+// ---------- QR code ----------
+const qrBlob = () => new Promise((resolve) => $('qr-canvas').toBlob(resolve));
+$('btn-qr').addEventListener('click', async () => {
+  const { drawQr } = await import('./qr.js');
+  drawQr($('qr-canvas'), `${location.origin}${location.pathname}#q=`, encodeScene(serialize()));
+  $('qr-modal').hidden = false;
 });
+$('qr-close').addEventListener('click', () => { $('qr-modal').hidden = true; });
+$('qr-modal').addEventListener('click', (e) => { if (e.target === $('qr-modal')) $('qr-modal').hidden = true; });
+$('qr-save').addEventListener('click', async () => saveBlob('nacimiento-qr.png', await qrBlob()));
+$('qr-share').addEventListener('click', async () => shareBlob('nacimiento-qr.png', await qrBlob()));
 $('btn-link').addEventListener('click', async () => {
   const url = `${location.origin}${location.pathname}#s=${encode(serialize())}`;
   try { await navigator.clipboard.writeText(url); toast(t('linkCopied')); } catch { prompt(t('link'), url); }
@@ -675,7 +732,7 @@ function frame() {
   }
   if (selected) {
     selected.group.getWorldPosition(ring.position);
-    const base = selected.isStable ? 3.1 * selected.scale : selected.def.hay ? 0.62 * HAY_CELL * Math.hypot(...selected.def.hay) * selected.scale : 0.75 * selected.def.size * selected.scale * (selected.def.roof ? stable.scale : 1);
+    const base = selected.isStable ? 3.1 * selected.scale : selected.def.hay ? 0.62 * HAY_CELL * Math.hypot(...selected.hay) * selected.scale : 0.75 * selected.def.size * selected.scale * (selected.def.roof ? stable.scale : 1);
     ring.scale.setScalar(base);
     ring.position.y += selected.def.roof ? 0.05 : 0.34;
     ring.material.opacity = 0.65 + 0.3 * Math.sin(time * 4);
@@ -699,13 +756,14 @@ async function start() {
 
   let data = null;
   try { if (location.hash.startsWith('#s=')) data = decode(location.hash.slice(3)); } catch { /* ignore a broken link */ }
+  try { if (location.hash.startsWith('#q=')) data = decodeScene(location.hash.slice(3)); } catch { /* ignore a broken code */ }
   if (!data) { try { data = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { /* ignore */ } }
   try { await loadScene(data || DEFAULT_SCENE); } catch { await loadScene(DEFAULT_SCENE); }
-  if (location.hash.startsWith('#s=')) history.replaceState(null, '', location.pathname);
+  if (/^#[sq]=/.test(location.hash)) history.replaceState(null, '', location.pathname);
   $('loading').classList.add('gone');
   setTimeout(() => $('hint').classList.add('gone'), 9000);
   frame();
 }
 start();
 
-if (import.meta.env.DEV) window.__nd = { THREE, loadModel, scene, camera, controls, stable, pieces, addPiece, serialize, renderer, floorGrid, music, renderOffline, setTime };
+if (import.meta.env.DEV) window.__nd = { THREE, loadModel, scene, camera, controls, stable, pieces, addPiece, serialize, renderer, floorGrid, music, renderOffline, setTime, encodeScene, decodeScene };

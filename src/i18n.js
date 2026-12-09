@@ -10,6 +10,8 @@ const T = {
     badFile: 'Ese archivo no es una escena válida', roofOnly: 'El ángel solo va sobre el techo del establo',
     xmas: '¡Feliz Navidad!', d: 'd', lang: 'English', onRoof: 'Techo',
     debug: 'Herramientas de depuración', debugTitle: 'Depuración', grid: 'Cuadrícula del suelo (G)', gridSize: 'Tamaño de celda (m)',
+    shareImg: 'Compartir imagen', shareQr: 'Compartir código QR', qrTitle: 'Escanea para abrir esta escena', share: 'Compartir', download: 'Descargar',
+    hayW: 'Ancho', hayD: 'Largo', shareFallback: 'Este navegador no puede compartir: se descargó la imagen',
     music: 'Música', volume: 'Volumen', hideUi: 'Ocultar interfaz (H)', showUi: 'Mostrar interfaz (H)', maxReached: 'Ya no caben más de estas en la escena', close: 'Cerrar',
   },
   en: {
@@ -23,6 +25,8 @@ const T = {
     badFile: 'That file is not a valid scene', roofOnly: 'The angel only goes on the stable roof',
     xmas: 'Merry Christmas!', d: 'd', lang: 'Español', onRoof: 'Roof',
     debug: 'Debug tools', debugTitle: 'Debug', grid: 'Floor grid (G)', gridSize: 'Cell size (m)',
+    shareImg: 'Share image', shareQr: 'Share QR code', qrTitle: 'Scan to open this scene', share: 'Share', download: 'Download',
+    hayW: 'Width', hayD: 'Length', shareFallback: 'This browser cannot share: the image was downloaded',
     music: 'Music', volume: 'Volume', hideUi: 'Hide interface (H)', showUi: 'Show interface (H)', maxReached: 'The scene cannot hold more of these', close: 'Close',
   },
 };

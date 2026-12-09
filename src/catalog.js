@@ -19,10 +19,14 @@ export const CATALOG = [
   { id: 'Labubu', es: 'Labubu', en: 'Labubu', size: 1.0 },
   // a real light source; `max` caps how many fit in a scene
   { id: 'torch', es: 'Antorcha', en: 'Torch', size: 1.3, torch: true, max: 6 },
-  // hay blocks, measured in cells (see HAY_CELL in hay.js)
-  { id: 'hay1', es: 'Paja 1×1', en: 'Hay 1×1', size: 1, hay: [1, 1] },
-  { id: 'hay2', es: 'Paja 2×2', en: 'Hay 2×2', size: 1, hay: [2, 2] },
-  { id: 'hay4', es: 'Paja 2×4', en: 'Hay 2×4', size: 1, hay: [2, 4] },
+  // hay block, measured in cells (see HAY_CELL in hay.js)
+  { id: 'hay1', es: 'Paja', en: 'Hay', size: 1, hay: [1, 1] }, // starts 1×1; each block stores its own size
 ];
 
-export const byId = Object.fromEntries(CATALOG.map((c) => [c.id, c]));
+// Fixed-size blocks from older saved scenes: loaded as a `hay1` of that size, not shown in the palette.
+const LEGACY = [
+  { id: 'hay2', alias: 'hay1', hay: [2, 2] },
+  { id: 'hay4', alias: 'hay1', hay: [2, 4] },
+];
+
+export const byId = Object.fromEntries([...CATALOG, ...LEGACY].map((c) => [c.id, c]));
