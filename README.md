@@ -38,7 +38,3 @@ node tools/thumbs.cjs   # miniaturas de la paleta, con `npm run dev` corriendo
 ```
 
 Para añadir una figura: conviértela, agrégala en `src/catalog.js` y genera su miniatura.
-
-El ángel es por ahora un modelo provisional hecho con primitivas (`src/angel.js`), porque todavía no hay un
-FBX del ángel en `Models/`. Para usar uno real: conviértelo a `public/models/angel.glb` y quita `procedural: true`
-de su entrada en el catálogo.

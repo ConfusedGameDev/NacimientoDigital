@@ -7,7 +7,6 @@ import { CATALOG, STABLE, byId } from './catalog.js';
 import { encodeScene, decodeScene } from './qrlink.js';
 import { createSky } from './sky.js';
 import { createGrass, GRASS_RADIUS } from './grass.js';
-import { makeAngel } from './angel.js';
 import { makeHay, HAY_CELL } from './hay.js';
 import { makeTorch, TORCH_LIGHT, TORCH_FLAME } from './torch.js';
 import { createDebugGrid, GRID_MIN, GRID_MAX } from './debug.js';
@@ -55,9 +54,7 @@ const modelCache = new Map();
 function loadModel(id) {
   if (!modelCache.has(id)) {
     const def = byId[id];
-    const p = def?.hay ? Promise.resolve(makeHay(...def.hay)) : def?.torch ? Promise.resolve(makeTorch()) : def?.procedural
-      ? Promise.resolve(makeAngel())
-      : loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene);
+    const p = def?.hay ? Promise.resolve(makeHay(...def.hay)) : def?.torch ? Promise.resolve(makeTorch()) : loader.loadAsync(`/models/${id}.glb`).then((g) => g.scene);
     modelCache.set(id, p.then((root) => {
       root.traverse((o) => {
         if (!o.isMesh) return;

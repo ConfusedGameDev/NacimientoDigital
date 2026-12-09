@@ -9,7 +9,7 @@ export const CATALOG = [
   { id: 'ReyMago1', es: 'Rey Mago 1', en: 'Wise Man 1', size: 1.15, unique: true },
   { id: 'ReyMago2', es: 'Rey Mago 2', en: 'Wise Man 2', size: 1.15, unique: true },
   { id: 'ReyMago3', es: 'Rey Mago 3', en: 'Wise Man 3', size: 1.15, unique: true },
-  { id: 'angel', es: 'Ángel', en: 'Angel', size: 1, unique: true, roof: true, procedural: true },
+  { id: 'angel', es: 'Ángel', en: 'Angel', size: 1, unique: true, roof: true },
   { id: 'pastorcito', es: 'Pastorcito', en: 'Shepherd', size: 1.0 },
   { id: 'camello1', es: 'Camello 1', en: 'Camel 1', size: 1.5 },
   { id: 'camello2', es: 'Camello 2', en: 'Camel 2', size: 1.5 },

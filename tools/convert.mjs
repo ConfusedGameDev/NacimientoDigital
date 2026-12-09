@@ -1,11 +1,11 @@
-import fs from 'fs'; import sharp from 'sharp';
+import fs from 'fs'; import {fileURLToPath} from 'url'; import sharp from 'sharp';
 import {loadFBX} from './fbx.mjs';
 import {Document,NodeIO} from '@gltf-transform/core';
 import {weld,simplify,reorder,quantize,meshopt} from '@gltf-transform/functions';
 import {EXTTextureWebP,EXTMeshoptCompression,KHRMeshQuantization} from '@gltf-transform/extensions';
 import {MeshoptSimplifier,MeshoptEncoder,MeshoptDecoder} from 'meshoptimizer';
 await MeshoptSimplifier.ready; await MeshoptEncoder.ready; await MeshoptDecoder.ready;
-const SRC=new URL('../Models/',import.meta.url).pathname, OUT=process.env.OUT;
+const SRC=fileURLToPath(new URL('../Models/',import.meta.url)), OUT=process.env.OUT; // fileURLToPath: .pathname breaks on Windows
 fs.mkdirSync(OUT,{recursive:true});
 const [name,trisArg,texArg]=process.argv.slice(2); const targetTris=+trisArg||40000, TEX=+texArg||1024;
 const {obj,THREE}=loadFBX(`${SRC}${name}/${name}.fbx`);
