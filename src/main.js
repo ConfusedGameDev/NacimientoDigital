@@ -88,6 +88,11 @@ const ring = new THREE.Mesh(
 );
 ring.renderOrder = 10; ring.visible = false;
 scene.add(ring);
+// thin circles under each member of a group or multi-selection
+const marks = new THREE.Group();
+const markGeo = new THREE.RingGeometry(0.92, 1, 40).rotateX(-Math.PI / 2);
+const markMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.6, depthTest: false, fog: false });
+scene.add(marks);
 
 const HAY_MAX = 6; // cells per side
 const clampHay = (h) => h.map((n) => Math.min(HAY_MAX, Math.max(1, Math.round(+n) || 1)));
@@ -120,7 +125,83 @@ function makePiece(type, model, hay) {
   group.userData.piece = piece;
   return piece;
 }
+// ---------- groups and multi-selection ----------
+// A group is a set of ground pieces sharing a `gid`. A cluster is the stand-in "piece" that the
+// selection code works with when several pieces are selected (a whole group, or a loose
+// multi-selection): moving, turning or resizing it carries its members around its centre.
+let nextGid = 1;
+let multiMode = false; // touch: after a long press, taps add or remove pieces
+const groupable = (p) => !!p && !p.isStable && !p.isCluster && !p.def.roof;
+const groupOf = (gid) => pieces.filter((p) => p.gid === gid);
+const pieceRadius = (p) => (p.hay ? 0.62 * HAY_CELL * Math.hypot(...p.hay) : 0.75 * p.def.size) * p.scale;
+const selMembers = () => (selected?.isCluster ? selected.members : groupable(selected) ? [selected] : []);
+function makeCluster(members) {
+  const c = new THREE.Vector3();
+  for (const m of members) c.add(m.group.position);
+  c.divideScalar(members.length).setY(0);
+  const pivot = new THREE.Object3D();
+  pivot.position.copy(c);
+  const g = members[0].gid;
+  return {
+    isCluster: true, members, group: pivot, rot: 0, scale: 1,
+    gid: g && members.every((m) => m.gid === g) && groupOf(g).length === members.length ? g : null, // exactly one whole group
+    radius: Math.max(...members.map((m) => Math.hypot(m.group.position.x - c.x, m.group.position.z - c.z) + pieceRadius(m))) / 0.8 + 0.15, // the circle clears every member
+    def: { unique: members.some((m) => m.def.unique) },
+    items: members.map((m) => ({ m, dx: m.group.position.x - c.x, dz: m.group.position.z - c.z, rot: m.rot, scale: m.scale })),
+  };
+}
+// What a click on piece `p` selects: the current selection if it is part of it, else its whole group.
+function resolve(p) {
+  if (!groupable(p)) return p;
+  if (selected?.isCluster && selected.members.includes(p)) return selected;
+  return p.gid ? makeCluster(groupOf(p.gid)) : p;
+}
+function selectPieces(list) { select(list.length > 1 ? makeCluster(list) : list[0] || null); }
+function toggleSel(p) {
+  const unit = p.gid ? groupOf(p.gid) : [p], cur = selMembers();
+  selectPieces(cur.includes(p) ? cur.filter((m) => !unit.includes(m)) : [...cur, ...unit]);
+}
+function cleanupGroups() { // a group of one is not a group
+  for (const p of pieces) if (p.gid && groupOf(p.gid).length < 2) p.gid = null;
+}
+const canGroup = () => selMembers().length > 1 && !selected.gid;
+const canUngroup = () => selMembers().some((m) => m.gid);
+function groupSelection() {
+  if (!canGroup()) return;
+  const m = selMembers(), gid = nextGid++;
+  for (const p of m) p.gid = gid;
+  cleanupGroups();
+  multiMode = false;
+  select(makeCluster(m));
+  changed();
+  toast(t('grouped'));
+}
+function ungroupSelection() {
+  if (!canUngroup()) return;
+  const m = selMembers();
+  for (const p of m) p.gid = null;
+  cleanupGroups();
+  selectPieces(m);
+  changed();
+  toast(t('ungrouped'));
+}
+
 function applyTransform(p) {
+  if (p.isCluster) {
+    const c = Math.cos(p.rot), s = Math.sin(p.rot), o = p.group.position;
+    for (const it of p.items) {
+      const g = it.m.group;
+      g.position.set(o.x + (it.dx * c + it.dz * s) * p.scale, g.position.y, o.z + (-it.dx * s + it.dz * c) * p.scale);
+      const r = Math.hypot(g.position.x, g.position.z);
+      if (r > LIMIT) { g.position.x *= LIMIT / r; g.position.z *= LIMIT / r; }
+      it.m.rot = it.rot + p.rot;
+      it.m.scale = THREE.MathUtils.clamp(it.scale * p.scale, 0.5, 2);
+      g.rotation.y = it.m.rot;
+      g.scale.setScalar(it.m.scale);
+    }
+    settleAll();
+    return;
+  }
   p.group.rotation.y = p.rot;
   p.group.scale.setScalar(p.scale);
   if (p.isStable) {
@@ -238,9 +319,16 @@ async function addPiece(type, opts = {}) {
 }
 function removePiece(p) {
   if (!p || p.isStable) return;
+  if (p.isCluster) {
+    for (const m of p.members) { m.group.removeFromParent(); pieces.splice(pieces.indexOf(m), 1); }
+    select(null); cleanupGroups(); settleAll(); refreshPalette(); changed();
+    return;
+  }
   p.group.removeFromParent();
   if (p === angel) angel = null; else pieces.splice(pieces.indexOf(p), 1);
   if (selected === p) select(null);
+  else if (selected?.isCluster && selected.members.includes(p)) selectPieces(selected.members.filter((m) => m !== p));
+  cleanupGroups();
   settleAll();
   refreshPalette();
   changed();
@@ -255,6 +343,7 @@ function clearPieces() {
 // ---------- save / load ----------
 const r3 = (n) => Math.round(n * 1000) / 1000;
 function serialize() {
+  const gids = [...new Set(pieces.map((p) => p.gid).filter(Boolean))]; // saved as 1, 2, 3…
   const tr = (p) => ({ x: r3(p.group.position.x), z: r3(p.group.position.z), r: r3(p.rot), s: r3(p.scale) });
   return {
     v: 1,
@@ -262,7 +351,7 @@ function serialize() {
     countdown: $('cd-toggle').checked,
     stable: tr(stable),
     angel: angel ? { ...tr(angel), y: r3(angel.group.position.y) } : null,
-    pieces: pieces.map((p) => ({ t: p.type, ...tr(p), ...(p.hay ? { w: p.hay[0], d: p.hay[1] } : {}) })),
+    pieces: pieces.map((p) => ({ t: p.type, ...tr(p), ...(p.hay ? { w: p.hay[0], d: p.hay[1] } : {}), ...(p.gid ? { g: gids.indexOf(p.gid) + 1 } : {}) })),
   };
 }
 const num = (v, d, lo, hi) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
@@ -278,8 +367,11 @@ async function loadScene(data) {
   for (const d of data.pieces.slice(0, 200)) {
     if (!byId[d.t] || byId[d.t].roof) continue;
     const def = byId[d.t]; // older scenes stored fixed-size hay blocks under their own ids
-    await addPiece(def.alias || d.t, { hay: def.hay && [d.w ?? def.hay[0], d.d ?? def.hay[1]], pos: { x: num(d.x, 0, -LIMIT, LIMIT), z: num(d.z, 0, -LIMIT, LIMIT) }, rot: num(d.r, 0, -10, 10), scale: num(d.s, 1, 0.5, 2) });
+    const made = await addPiece(def.alias || d.t, { hay: def.hay && [d.w ?? def.hay[0], d.d ?? def.hay[1]], pos: { x: num(d.x, 0, -LIMIT, LIMIT), z: num(d.z, 0, -LIMIT, LIMIT) }, rot: num(d.r, 0, -10, 10), scale: num(d.s, 1, 0.5, 2) });
+    if (made && d.g) made.gid = num(d.g, 0, 0, 999) | 0 || null;
   }
+  cleanupGroups();
+  nextGid = Math.max(0, ...pieces.map((p) => p.gid || 0)) + 1;
   if (data.angel) {
     const a = data.angel;
     await addPiece('angel', { pos: { x: num(a.x, 0, -5, 5), y: num(a.y, stable.height, 0, 6), z: num(a.z, 0, -5, 5) }, rot: num(a.r, 0, -10, 10), scale: num(a.s, 1, 0.5, 2) });
@@ -303,11 +395,12 @@ const decode = (s) => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, 
 // ---------- selection UI ----------
 function select(p) {
   selected = p;
+  if (!p || !(p.isCluster || groupable(p))) multiMode = false;
   ring.visible = !!p;
   $('selbar').hidden = !p;
   $('hint').classList.add('gone');
   if (!p) return;
-  $('sel-name').textContent = p.def[getLang()];
+  $('sel-name').textContent = p.isCluster ? `${t(p.gid ? 'groupName' : 'selection')} (${p.members.length})` : p.def[getLang()];
   let deg = THREE.MathUtils.radToDeg(p.rot) % 360;
   if (deg > 180) deg -= 360; else if (deg < -180) deg += 360;
   $('sel-rot').value = deg;
@@ -316,6 +409,8 @@ function select(p) {
   if (p.hay) { $('sel-hay-w').value = p.hay[0]; $('sel-hay-d').value = p.hay[1]; }
   $('sel-dup').hidden = !!(p.isStable || p.def.unique);
   $('sel-del').hidden = !!p.isStable;
+  $('sel-group').hidden = !canGroup();
+  $('sel-ungroup').hidden = !canUngroup();
 }
 function edit(p, change) { if (p.isStable) moveStable(change); else { change(); applyTransform(p); } changed(); }
 $('sel-rot').addEventListener('input', (e) => { if (selected) edit(selected, () => { selected.rot = THREE.MathUtils.degToRad(+e.target.value); }); });
@@ -333,6 +428,16 @@ $('sel-close').addEventListener('click', () => select(null));
 $('sel-dup').addEventListener('click', async () => {
   const s = selected;
   if (!s || s.isStable || s.def.unique) return;
+  if (s.isCluster) { // copy every member next to the original, grouped if the original was
+    const made = [];
+    for (const m of s.members) {
+      const p = await addPiece(m.type, { pos: { x: m.group.position.x + 0.6, z: m.group.position.z + 0.6 }, rot: m.rot, scale: m.scale, hay: m.hay });
+      if (p) made.push(p);
+    }
+    if (s.gid && made.length > 1) { const gid = nextGid++; for (const p of made) p.gid = gid; }
+    if (made.length) { selectPieces(made); changed(); } else toast(t('maxReached'));
+    return;
+  }
   const p = await addPiece(s.type, { rot: s.rot, scale: s.scale, hay: s.hay });
   if (p) { select(p); changed(); } else if (s.def.max) toast(t('maxReached'));
 });
@@ -358,6 +463,7 @@ addEventListener('keydown', (e) => {
   if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
   if (MOVE[e.code] && !e.ctrlKey && !e.metaKey) { held.add(e.code); e.preventDefault(); return; }
   if (e.code === 'KeyH' && !e.ctrlKey && !e.metaKey && !e.altKey) { setUiHidden(!document.body.classList.contains('ui-hidden')); return; }
+  if (e.code === 'KeyG' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (e.shiftKey) ungroupSelection(); else groupSelection(); return; }
   if (e.code === 'KeyG' && !e.ctrlKey && !e.metaKey && !e.altKey) { floorGrid.setVisible(!floorGrid.visible); syncDebug(); return; }
   if (!selected) return;
   if (e.key === 'Delete' || e.key === 'Backspace') removePiece(selected);
@@ -374,7 +480,7 @@ function buildPalette() {
     b.className = 'fig'; b.dataset.type = def.id;
     b.innerHTML = `<img src="/thumbs/${def.id}.webp" alt="" loading="lazy" /><span class="name"></span><span class="tag"></span><span class="badge" hidden></span>`;
     b.addEventListener('click', async () => {
-      if (def.unique && countOf(def.id)) { select(def.roof ? angel : pieces.find((p) => p.type === def.id)); return; }
+      if (def.unique && countOf(def.id)) { select(def.roof ? angel : resolve(pieces.find((p) => p.type === def.id))); return; }
       const p = await addPiece(def.id);
       if (p) { select(p); changed(); if (def.roof) toast(t('roofOnly')); } else if (def.max) toast(t('maxReached'));
     });
@@ -408,7 +514,7 @@ function setNdc(e, ox = 0, oy = 0) {
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1 + ox, -((e.clientY - r.top) / r.height) * 2 + 1 + oy);
   ray.setFromCamera(ndc, camera);
 }
-function pick(e) {
+function pickRaw(e) {
   setNdc(e);
   const figs = pieces.map((p) => p.group);
   if (angel) figs.push(angel.group);
@@ -442,6 +548,46 @@ function scaleTo(p, s) {
   if (p === selected) $('sel-scale').value = p.scale;
 }
 // The selection circle is a handle: dragging along it turns the piece.
+const pick = (e) => resolve(pickRaw(e));
+// ---------- group menu: right click, or a long press on touch ----------
+const ctx = $('ctx');
+function openCtx(x, y) {
+  $('ctx-group').hidden = !canGroup();
+  $('ctx-ungroup').hidden = !canUngroup();
+  if (!canGroup() && !canUngroup()) { if (multiMode) toast(t('multiHint')); return; }
+  ctx.hidden = false;
+  ctx.style.left = `${Math.max(8, Math.min(x, innerWidth - ctx.offsetWidth - 8))}px`;
+  ctx.style.top = `${Math.max(8, Math.min(y, innerHeight - ctx.offsetHeight - 8))}px`;
+}
+addEventListener('pointerdown', (e) => { if (!ctx.hidden && !ctx.contains(e.target)) ctx.hidden = true; }, true);
+for (const [id, fn] of [['ctx-group', groupSelection], ['ctx-ungroup', ungroupSelection], ['sel-group', groupSelection], ['sel-ungroup', ungroupSelection]]) {
+  $(id).addEventListener('click', () => { ctx.hidden = true; fn(); });
+}
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+let press = null; // a touch that may become a long press: { timer, x, y }
+function cancelPress() { if (press) clearTimeout(press.timer); press = null; }
+function armPress(e, raw) {
+  cancelPress();
+  if (e.pointerType === 'mouse' || !groupable(raw)) return;
+  const x = e.clientX, y = e.clientY;
+  press = { x, y, timer: setTimeout(() => longPress(raw, x, y), 550) };
+}
+// First long press starts picking several pieces; a long press on the picked ones, or on a group, offers the menu.
+function longPress(raw, x, y) {
+  press = null;
+  endDrag(); tap = null;
+  navigator.vibrate?.(15);
+  const inSel = selMembers().includes(raw);
+  if (multiMode && inSel) { openCtx(x, y); return; }
+  if (!multiMode && raw.gid) { select(resolve(raw)); openCtx(x, y); return; }
+  const first = !multiMode;
+  multiMode = true;
+  if (!inSel) { if (first) selectPieces([raw]); else toggleSel(raw); }
+  select(selected); // refresh the bar's title
+  toast(t('multiHint'));
+}
+let rightDown = null;
+
 const ringPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function ringPoint() { ringPlane.constant = -ring.position.y; return ray.ray.intersectPlane(ringPlane, tmpV); }
 function ringHit(tight) {
@@ -459,6 +605,7 @@ function pinchDist() {
 canvas.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size > 1) {
+    cancelPress();
     // Second finger: if the first one is on a piece, pinching resizes it; otherwise the camera pinches.
     const p = pointers.size === 2 ? drag?.piece || tap?.piece : null;
     endDrag(); tap = null;
@@ -469,9 +616,19 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     return;
   }
+  if (e.button === 2) rightDown = { x: e.clientX, y: e.clientY };
   if (e.button !== 0) return;
-  const p = pick(e);
-  if (selected && ringHit(p === selected)) {
+  const raw = pickRaw(e), p = resolve(raw);
+  armPress(e, raw);
+  // Ctrl+click, or any tap while picking on touch, adds or removes a piece instead of selecting it.
+  const picking = multiMode || ((e.ctrlKey || e.metaKey) && e.pointerType === 'mouse');
+  if (picking && groupable(raw) && !(multiMode && p === selected && selected.isCluster)) {
+    tap = { x: e.clientX, y: e.clientY, toggle: raw };
+    return;
+  }
+  if (picking && !multiMode) return; // Ctrl on empty ground: leave the selection alone
+  // Inside a group the figures win over the big circle, which would otherwise swallow presses on the outer ones.
+  if (selected && !(selected.isCluster && p === selected) && ringHit(p === selected)) {
     tap = { x: e.clientX, y: e.clientY, piece: selected };
     controls.enabled = false;
     canvas.setPointerCapture(e.pointerId);
@@ -479,7 +636,7 @@ canvas.addEventListener('pointerdown', (e) => {
     canvas.style.cursor = 'grabbing';
     return;
   }
-  tap = { x: e.clientX, y: e.clientY, piece: p };
+  tap = { x: e.clientX, y: e.clientY, piece: p, toggle: multiMode && groupable(raw) ? raw : null };
   // The stable only drags once it is selected, so orbiting over it stays easy.
   if (!p || (p.isStable && selected !== p)) return;
   select(p);
@@ -496,6 +653,7 @@ canvas.addEventListener('pointerdown', (e) => {
 }, true);
 canvas.addEventListener('pointermove', (e) => {
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) cancelPress();
   if (!drag) {
     if (e.pointerType === 'mouse' && selected) { setNdc(e); canvas.style.cursor = ringHit() ? 'grab' : ''; }
     return;
@@ -532,8 +690,20 @@ function endDrag() {
 }
 function pointerEnd(e) {
   pointers.delete(e.pointerId);
+  cancelPress();
+  if (e.button === 2 && rightDown && e.type === 'pointerup') { // a right click that did not pan the camera
+    if (Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) < 6) {
+      const raw = pickRaw(e);
+      if (groupable(raw) && !selMembers().includes(raw)) select(resolve(raw));
+      if (groupable(raw)) openCtx(e.clientX, e.clientY);
+    }
+    rightDown = null;
+  }
+  const dragged = drag?.moved;
   endDrag();
-  if (tap && e.type === 'pointerup' && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 6) select(tap.piece);
+  if (tap && e.type === 'pointerup' && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 6) {
+    if (tap.toggle) { if (!dragged) toggleSel(tap.toggle); } else select(tap.piece);
+  }
   tap = null;
 }
 canvas.addEventListener('pointerup', pointerEnd);
@@ -603,11 +773,12 @@ addEventListener('click', () => { menu.hidden = true; });
 // Renders one clean frame (no selection circle, no debug grid) and hands it over as a PNG.
 function capture() {
   return new Promise((resolve) => {
-    ring.visible = false;
+    ring.visible = marks.visible = false;
     floorGrid.object.visible = false;
     renderer.render(scene, camera);
     canvas.toBlob(resolve);
     ring.visible = !!selected;
+    marks.visible = true;
     floorGrid.object.visible = floorGrid.visible;
   });
 }
@@ -732,11 +903,19 @@ function frame() {
   }
   if (selected) {
     selected.group.getWorldPosition(ring.position);
-    const base = selected.isStable ? 3.1 * selected.scale : selected.def.hay ? 0.62 * HAY_CELL * Math.hypot(...selected.hay) * selected.scale : 0.75 * selected.def.size * selected.scale * (selected.def.roof ? stable.scale : 1);
+    const base = selected.isStable ? 3.1 * selected.scale : selected.isCluster ? selected.radius * selected.scale : selected.def.roof ? 0.75 * selected.def.size * selected.scale * stable.scale : pieceRadius(selected);
     ring.scale.setScalar(base);
     ring.position.y += selected.def.roof ? 0.05 : 0.34;
     ring.material.opacity = 0.65 + 0.3 * Math.sin(time * 4);
   }
+  const ms = selected?.isCluster ? selected.members : [];
+  while (marks.children.length < ms.length) { const m = new THREE.Mesh(markGeo, markMat); m.renderOrder = 10; marks.add(m); }
+  marks.children.forEach((m, i) => {
+    m.visible = i < ms.length;
+    if (!m.visible) return;
+    m.position.copy(ms[i].group.position).y += 0.3;
+    m.scale.setScalar(pieceRadius(ms[i]));
+  });
   renderer.render(scene, camera);
   updateCountdown();
   requestAnimationFrame(frame);
@@ -766,4 +945,4 @@ async function start() {
 }
 start();
 
-if (import.meta.env.DEV) window.__nd = { THREE, loadModel, scene, camera, controls, stable, pieces, addPiece, serialize, renderer, floorGrid, music, renderOffline, setTime, encodeScene, decodeScene };
+if (import.meta.env.DEV) window.__nd = { THREE, loadModel, scene, camera, controls, stable, pieces, addPiece, serialize, renderer, floorGrid, music, renderOffline, setTime, encodeScene, decodeScene, state: () => ({ drag: drag && Object.keys(drag).join(), tap: !!tap, press: !!press, multiMode, pointers: [...pointers.keys()], selected: selected && (selected.isCluster ? 'cluster' : selected.type) }) };

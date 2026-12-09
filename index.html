@@ -77,6 +77,8 @@
       <label><span data-i18n="hayD"></span><input id="sel-hay-d" type="number" min="1" step="1" inputmode="numeric" /></label>
     </div>
     <div class="sel-buttons">
+      <button id="sel-group" data-i18n="group" hidden></button>
+      <button id="sel-ungroup" data-i18n="ungroup" hidden></button>
       <button id="sel-dup" data-i18n="duplicate"></button>
       <button id="sel-del" class="danger" data-i18n="remove"></button>
       <button id="sel-close" aria-label="OK">✓</button>
@@ -85,6 +87,10 @@
 
   <button id="btn-show" data-i18n-title="showUi">◐</button>
   <div id="hint" data-i18n="hint"></div>
+  <div id="ctx" role="menu" hidden>
+    <button id="ctx-group" role="menuitem" data-i18n="group"></button>
+    <button id="ctx-ungroup" role="menuitem" data-i18n="ungroup"></button>
+  </div>
   <div id="qr-modal" hidden>
     <div class="qr-card" role="dialog" aria-modal="true" aria-labelledby="qr-title">
       <h2 id="qr-title" data-i18n="qrTitle"></h2>

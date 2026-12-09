@@ -12,6 +12,8 @@ const T = {
     debug: 'Herramientas de depuración', debugTitle: 'Depuración', grid: 'Cuadrícula del suelo (G)', gridSize: 'Tamaño de celda (m)',
     shareImg: 'Compartir imagen', shareQr: 'Compartir código QR', qrTitle: 'Escanea para abrir esta escena', share: 'Compartir', download: 'Descargar',
     hayW: 'Ancho', hayD: 'Largo', shareFallback: 'Este navegador no puede compartir: se descargó la imagen',
+    group: 'Agrupar', ungroup: 'Desagrupar', groupName: 'Grupo', selection: 'Selección', grouped: 'Figuras agrupadas', ungrouped: 'Grupo deshecho',
+    multiHint: 'Toca más figuras para añadirlas y mantén pulsada una de ellas para agruparlas',
     music: 'Música', volume: 'Volumen', hideUi: 'Ocultar interfaz (H)', showUi: 'Mostrar interfaz (H)', maxReached: 'Ya no caben más de estas en la escena', close: 'Cerrar',
   },
   en: {
@@ -27,6 +29,8 @@ const T = {
     debug: 'Debug tools', debugTitle: 'Debug', grid: 'Floor grid (G)', gridSize: 'Cell size (m)',
     shareImg: 'Share image', shareQr: 'Share QR code', qrTitle: 'Scan to open this scene', share: 'Share', download: 'Download',
     hayW: 'Width', hayD: 'Length', shareFallback: 'This browser cannot share: the image was downloaded',
+    group: 'Group', ungroup: 'Ungroup', groupName: 'Group', selection: 'Selection', grouped: 'Figures grouped', ungrouped: 'Group split',
+    multiHint: 'Tap more figures to add them, then press and hold one of them to group',
     music: 'Music', volume: 'Volume', hideUi: 'Hide interface (H)', showUi: 'Show interface (H)', maxReached: 'The scene cannot hold more of these', close: 'Close',
   },
 };
