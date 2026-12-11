@@ -24,6 +24,7 @@ npm run build    # dist/
 - Grupos: varias figuras se mueven, giran y cambian de tamaño juntas. En PC, Ctrl+clic para seleccionar varias y clic derecho (o Ctrl+G / Ctrl+Mayús+G) para agrupar o desagrupar. En móvil, mantén pulsada una figura para empezar a elegir, toca las demás y mantén pulsada una de ellas para agrupar; mantén pulsado un grupo para desagruparlo. Los botones también están en el panel de la selección.
 - Control de volumen en el panel de la hora; botón del ojo (o tecla H) para ocultar y mostrar la interfaz.
 - Compartir (menú ⋯): «Compartir imagen» abre el menú de compartir del sistema con una foto de la escena (o la descarga si el navegador no lo permite). «Compartir código QR» muestra un QR que abre la escena; usa un enlace compacto (`#q=`, ver `src/qrlink.js`) y corrección de errores baja para que el código sea lo más pequeño posible.
+- Modo transmisión para OBS (fuente de navegador, 1920×1080, «Controlar audio mediante OBS»): añade `?stream` a la URL, antes del `#` si es un enlace de escena. Oculta la interfaz, arranca los villancicos solo, sigue una zona horaria y gira la cámara despacio, con un rótulo inferior con el título y el villancico. Opciones: `tz=Europe/Madrid` (por defecto la zona del equipo), `lang=es|en`, `orbit=0` para dejar la cámara quieta o una velocidad (por defecto 0.25, una vuelta cada ~4 min) y `vol=0..1`.
 - Herramientas de depuración (menú ⋯): cuadrícula del suelo con celda ajustable, 1 × 1 m por defecto; la tecla G la muestra u oculta. No se guarda en la escena ni sale en la foto.
 
 ## Modelos

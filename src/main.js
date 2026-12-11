@@ -916,7 +916,7 @@ function paintRanges() {
 // ---------- music ----------
 const music = createMusic();
 const songTitle = () => { $('np-title').textContent = music.current.title[getLang()]; };
-music.onsong = songTitle;
+music.onsong = () => { songTitle(); if (STREAM) showStreamSong(); };
 function setMusic(on) {
   if (on) music.start(); else music.stop();
   $('btn-music').setAttribute('aria-pressed', String(on));
@@ -945,6 +945,37 @@ if (localStorage.getItem('nd-music') === '1') {
   addEventListener('pointerdown', (e) => { if (!music.playing && e.target !== $('btn-music')) setMusic(true); }, { once: true, capture: true });
 }
 
+// ---------- stream mode: ?stream, for an OBS browser source ----------
+// Hides the interface, starts the carols, follows a time zone and orbits the camera slowly.
+// Options: tz=Europe/Madrid (default: the computer's zone), lang=es|en, orbit=0 to keep the
+// camera still or a speed (default 0.25, one turn in about four minutes), vol=0..1.
+// The scene comes from a share link: put ?stream before its # part.
+const params = new URLSearchParams(location.search);
+const STREAM = params.has('stream');
+function showStreamSong() {
+  const el = $('stream-song');
+  el.querySelector('.ss-title').textContent = music.current.title[getLang()];
+  el.hidden = false;
+  el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
+}
+function startStream() {
+  document.body.classList.add('stream');
+  if (params.get('lang') === 'en' || params.get('lang') === 'es') { setLang(params.get('lang')); langUi(); }
+  const tz = params.get('tz');
+  fillZones();
+  if (tz) {
+    try { new Intl.DateTimeFormat('en', { timeZone: tz }); if (![...$('tz').options].some((o) => o.value === tz)) $('tz').add(new Option(tz, tz)); $('tz').value = tz; } catch { /* unknown zone: keep the local one */ }
+  }
+  setTz(true);
+  const orbit = params.has('orbit') ? +params.get('orbit') : 0.25;
+  controls.autoRotate = orbit > 0;
+  controls.autoRotateSpeed = orbit || 0;
+  if (params.has('vol')) music.setVolume(+params.get('vol'));
+  setMusic(true);
+  // A normal browser blocks sound until a click; OBS allows it. Retry on the first press just in case.
+  addEventListener('pointerdown', () => { if (!music.playing) setMusic(true); }, { once: true });
+}
+
 // ---------- loop ----------
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -957,8 +988,9 @@ const clock = new THREE.Clock();
 let lastTime = 0;
 function frame() {
   const time = clock.getElapsedTime();
-  moveCamera(time - lastTime); lastTime = time;
-  controls.update();
+  const dt = time - lastTime;
+  moveCamera(dt); lastTime = time;
+  controls.update(Math.min(dt, 0.1));
   if (controls.target.y < 0.2) controls.target.y = 0.2;
   grass.uniforms.uTime.value = time;
   paintRanges();
@@ -1008,7 +1040,7 @@ async function start() {
   if (!data) { try { data = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { /* ignore */ } }
   try { await loadScene(data || DEFAULT_SCENE); } catch { await loadScene(DEFAULT_SCENE); }
   if (/^#[sq]=/.test(location.hash)) history.replaceState(null, '', location.pathname);
-  if (localStorage.getItem('nd-tz-on') === '1') setTz(true);
+  if (STREAM) startStream(); else if (localStorage.getItem('nd-tz-on') === '1') setTz(true);
   $('loading').classList.add('gone');
   setTimeout(() => $('hint').classList.add('gone'), 9000);
   frame();

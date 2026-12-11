@@ -218,6 +218,21 @@ body.ui-hidden #topbar, body.ui-hidden #palette, body.ui-hidden #skybar, body.ui
 #loading.gone { opacity: 0; pointer-events: none; }
 .spinner { width: 44px; height: 44px; border-radius: 50%; border: 3px solid rgba(245, 197, 91, 0.18); border-top-color: var(--gold); box-shadow: 0 0 24px rgba(245, 197, 91, 0.25); animation: spin 0.9s linear infinite; }
 
+/* ---------- stream mode (?stream): no controls, a lower third with the title and the carol ---------- */
+#stream-bar { display: none; }
+body.stream #topbar, body.stream #palette, body.stream #skybar, body.stream #selbar, body.stream #debugbar, body.stream #hint, body.stream #btn-show, body.stream #toast, body.stream #ctx { display: none !important; }
+body.stream #scene { cursor: none; }
+body.stream #stream-bar { position: fixed; left: 3vw; right: 3vw; bottom: 4vh; z-index: 5; display: flex; justify-content: space-between; align-items: flex-end; gap: 2vw; pointer-events: none; font-size: clamp(12px, 1.25vw, 28px); }
+.sb-brand, #stream-song { position: relative; display: flex; align-items: center; gap: 0.8em; padding: 0.7em 1.3em; border-radius: 999px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--depth); }
+.sb-brand .star { color: var(--gold); font-size: 1.1em; filter: drop-shadow(0 0 6px rgba(245, 197, 91, 0.9)); animation: twinkle 3.2s ease-in-out infinite; }
+.sb-brand > span:last-child { display: flex; flex-direction: column; line-height: 1.15; }
+.sb-brand b { font-family: var(--font-display); font-weight: 700; font-size: 1.35em; color: var(--gold-hi); }
+.sb-brand small { font-size: 0.72em; color: var(--ink-dim); letter-spacing: 0.04em; }
+#stream-song { font-weight: 600; font-size: 1.05em; }
+#stream-song .np-eq { height: 1em; }
+#stream-song .np-eq i { width: 0.2em; }
+#stream-song.in { animation: rise 0.9s var(--ease) both; }
+
 /* ---------- motion ---------- */
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
