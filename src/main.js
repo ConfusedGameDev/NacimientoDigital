@@ -361,6 +361,7 @@ async function loadScene(data) {
   stable.scale = num(data.stable.s, 1, 0.5, 2);
   applyTransform(stable);
   setTime(num(data.time, 21, 0, 24));
+  followZone(); // a matched time zone wins over the scene's saved hour
   $('cd-toggle').checked = data.countdown !== false;
   for (const d of data.pieces.slice(0, 200)) {
     if (!byId[d.t] || byId[d.t].roof) continue;
@@ -726,8 +727,58 @@ function setTime(h) {
   torchLevel = 1.5 + 7.5 * sky.night; // a flame barely shows in daylight
   scene.environmentIntensity = 0.18 + 0.6 * (1 - sky.night);
 }
-$('time').addEventListener('input', (e) => { setTime(+e.target.value); changed(); });
-document.querySelectorAll('.presets button').forEach((b) => b.addEventListener('click', () => { setTime(+b.dataset.time); changed(); }));
+$('time').addEventListener('input', (e) => { setTz(false); setTime(+e.target.value); changed(); });
+document.querySelectorAll('.presets button').forEach((b) => b.addEventListener('click', () => { setTz(false); setTime(+b.dataset.time); changed(); }));
+
+// ---------- match a real time zone: the sky follows the current time there ----------
+// A device setting, kept out of the scene so links and QR codes stay as they are.
+const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const tzFormats = new Map();
+// The zone's offset from UTC in minutes, right now.
+function zoneOffset(zone) {
+  if (!tzFormats.has(zone)) tzFormats.set(zone, new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }));
+  const now = Math.floor(Date.now() / 60000) * 60000;
+  const p = Object.fromEntries(tzFormats.get(zone).formatToParts(now).map((x) => [x.type, +x.value]));
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute) - now) / 60000);
+}
+const zoneHour = (zone) => ((((Date.now() / 60000 + zoneOffset(zone)) / 60) % 24) + 24) % 24;
+const utcLabel = (off) => `UTC${off < 0 ? '−' : '+'}${Math.floor(Math.abs(off) / 60)}${Math.abs(off) % 60 ? ':' + String(Math.abs(off) % 60).padStart(2, '0') : ''}`;
+// West to east. Offsets are worked out live, so daylight saving is always right.
+const ZONES = [
+  ['America/Los_Angeles', 'Costa oeste de EE. UU.', 'US West Coast'],
+  ['America/Mexico_City', 'Ciudad de México', 'Mexico City'],
+  ['America/New_York', 'Costa este de EE. UU.', 'US East Coast'],
+  ['Europe/Madrid', 'Madrid', 'Madrid'],
+  ['Europe/Moscow', 'Moscú', 'Moscow'],
+  ['Asia/Shanghai', 'Shanghái', 'Shanghai'],
+  ['Asia/Tokyo', 'Tokio', 'Tokyo'],
+  ['Australia/Melbourne', 'Melbourne', 'Melbourne'],
+];
+function fillZones() {
+  const sel = $('tz'), keep = sel.value || localStorage.getItem('nd-tz-zone') || LOCAL_TZ, en = getLang() === 'en';
+  const label = (zone, name) => { try { return `${name} (${utcLabel(zoneOffset(zone))})`; } catch { return name; } };
+  sel.replaceChildren(
+    new Option(label(LOCAL_TZ, t('tzLocal')), LOCAL_TZ),
+    ...ZONES.map(([zone, es, eng]) => new Option(label(zone, en ? eng : es), zone)),
+  );
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : LOCAL_TZ;
+}
+let tzTimer = 0;
+const tzOn = () => $('tz-toggle').checked;
+function followZone() { if (tzOn()) setTime(zoneHour($('tz').value || LOCAL_TZ)); }
+function setTz(on) {
+  if (on && !$('tz').options.length) fillZones();
+  $('tz-toggle').checked = on;
+  $('tz').hidden = !on;
+  clearInterval(tzTimer);
+  if (on) { followZone(); tzTimer = setInterval(followZone, 20000); }
+  try { localStorage.setItem('nd-tz-on', on ? '1' : '0'); } catch { /* storage blocked */ }
+}
+$('tz-toggle').addEventListener('change', (e) => { setTz(e.target.checked); changed(); });
+$('tz').addEventListener('change', (e) => {
+  try { localStorage.setItem('nd-tz-zone', e.target.value); } catch { /* storage blocked */ }
+  followZone(); changed();
+});
 $('cd-toggle').addEventListener('change', changed);
 
 function countdownText() {
@@ -823,7 +874,7 @@ $('btn-reset').addEventListener('click', async () => {
   await loadScene({ ...DEFAULT_SCENE, pieces: [] });
   saveNow();
 });
-function langUi() { applyI18n(); $('btn-lang').textContent = t('lang'); refreshPalette(); lastCd = ''; if (selected) select(selected); }
+function langUi() { applyI18n(); songTitle(); if ($('tz').options.length) fillZones(); $('btn-lang').textContent = t('lang'); refreshPalette(); lastCd = ''; if (selected) select(selected); }
 $('btn-lang').addEventListener('click', () => setLang(getLang() === 'es' ? 'en' : 'es') || langUi());
 
 // ---------- debug tools ----------
@@ -850,11 +901,27 @@ $('grid-size').addEventListener('input', (e) => {
 });
 $('grid-size').addEventListener('change', syncDebug);
 
+// ---------- range sliders: the filled part of the track follows the value ----------
+// Code also sets slider values (time of day, the selection), which fires no event, so the loop checks them.
+const ranges = [...document.querySelectorAll('input[type=range]')];
+function paintRanges() {
+  for (const el of ranges) {
+    if (el.dataset.painted === el.value + el.max) continue;
+    el.dataset.painted = el.value + el.max;
+    const min = +el.min || 0, max = el.max === '' ? 100 : +el.max;
+    el.style.setProperty('--p', `${((+el.value - min) / (max - min || 1)) * 100}%`);
+  }
+}
+
 // ---------- music ----------
 const music = createMusic();
+const songTitle = () => { $('np-title').textContent = music.current.title[getLang()]; };
+music.onsong = songTitle;
 function setMusic(on) {
   if (on) music.start(); else music.stop();
   $('btn-music').setAttribute('aria-pressed', String(on));
+  $('np').hidden = !on;
+  songTitle();
   try { localStorage.setItem('nd-music', on ? '1' : '0'); } catch { /* storage blocked */ }
 }
 $('btn-music').addEventListener('click', () => setMusic(!music.playing));
@@ -863,6 +930,7 @@ $('btn-music').addEventListener('click', () => setMusic(!music.playing));
   if (Number.isFinite(v)) $('volume').value = v;
   music.setVolume(+$('volume').value);
 }
+$('btn-skip').addEventListener('click', () => { music.skip(); songTitle(); });
 $('volume').addEventListener('input', (e) => {
   music.setVolume(+e.target.value);
   try { localStorage.setItem('nd-volume', e.target.value); } catch { /* storage blocked */ }
@@ -893,6 +961,7 @@ function frame() {
   controls.update();
   if (controls.target.y < 0.2) controls.target.y = 0.2;
   grass.uniforms.uTime.value = time;
+  paintRanges();
   sky.update(time, camera);
   for (const p of pieces) {
     if (!p.torch) continue;
@@ -939,6 +1008,7 @@ async function start() {
   if (!data) { try { data = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { /* ignore */ } }
   try { await loadScene(data || DEFAULT_SCENE); } catch { await loadScene(DEFAULT_SCENE); }
   if (/^#[sq]=/.test(location.hash)) history.replaceState(null, '', location.pathname);
+  if (localStorage.getItem('nd-tz-on') === '1') setTz(true);
   $('loading').classList.add('gone');
   setTimeout(() => $('hint').classList.add('gone'), 9000);
   frame();

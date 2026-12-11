@@ -15,6 +15,8 @@ const T = {
     group: 'Agrupar', ungroup: 'Desagrupar', groupName: 'Grupo', selection: 'Selección', grouped: 'Figuras agrupadas', ungrouped: 'Grupo deshecho',
     multiHint: 'Toca más figuras para añadirlas y mantén pulsada una de ellas para agruparlas',
     music: 'Música', volume: 'Volumen', hideUi: 'Ocultar interfaz (H)', showUi: 'Mostrar interfaz (H)', maxReached: 'Ya no caben más de estas en la escena', close: 'Cerrar',
+    nowPlaying: 'Sonando', nextSong: 'Siguiente villancico',
+    matchTz: 'Hora real de una zona', timeZone: 'Zona horaria', tzLocal: 'Mi zona',
   },
   en: {
     save: 'Save', more: 'More options', photo: 'Download photo', link: 'Copy link', export: 'Export file',
@@ -32,6 +34,8 @@ const T = {
     group: 'Group', ungroup: 'Ungroup', groupName: 'Group', selection: 'Selection', grouped: 'Figures grouped', ungrouped: 'Group split',
     multiHint: 'Tap more figures to add them, then press and hold one of them to group',
     music: 'Music', volume: 'Volume', hideUi: 'Hide interface (H)', showUi: 'Show interface (H)', maxReached: 'The scene cannot hold more of these', close: 'Close',
+    nowPlaying: 'Now playing', nextSong: 'Next carol',
+    matchTz: 'Match time zone', timeZone: 'Time zone', tzLocal: 'My time zone',
   },
 };
 let lang = localStorage.getItem('nd-lang') || ((navigator.language || 'es').startsWith('en') ? 'en' : 'es');
